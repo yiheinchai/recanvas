@@ -7,6 +7,7 @@ import { layoutInline, inlineIntrinsic } from './inline';
 import { layoutFlex, flexIntrinsic } from './flex';
 import { layoutGrid, gridIntrinsic } from './grid';
 import { layoutTable, tableIntrinsic, collapsedOuterEdges } from './table';
+import { collapsedHalf as half } from './table';
 import { anyFloats, clearTo, edgesAt, floats, floatsBottom, leaksFloats, nextBottom, placeFloat, setFloats, type FloatContext } from './float';
 import { layoutReplaced, replacedIntrinsic } from './replaced';
 
@@ -41,14 +42,14 @@ export function resolveEdges(box: Box, cbW: number) {
   if (box.edges) {
     // collapsed borders: each cell owns half of shared borders
     const e = box.edges;
-    box.bt = e[0].w / 2; box.br = e[1].w / 2; box.bb = e[2].w / 2; box.bl = e[3].w / 2;
+    box.bt = half(e[0].w, true); box.br = half(e[1].w, false); box.bb = half(e[2].w, false); box.bl = half(e[3].w, true);
   }
   if (box.legendDrop) box.pt += box.legendDrop;
   if (box.inner === 'table' && s.borderCollapse === 'collapse') {
     // collapsed model: no table padding; the table's border is half of the widest outer collapsed border
     box.pt = box.pr = box.pb = box.pl = 0;
     const e = collapsedOuterEdges(box);
-    box.bt = e[0] / 2; box.br = e[1] / 2; box.bb = e[2] / 2; box.bl = e[3] / 2;
+    box.bt = half(e[0], false); box.br = half(e[1], true); box.bb = half(e[2], true); box.bl = half(e[3], false);
   }
   box.mt = s.marginTop === 'auto' ? 0 : rl(s.marginTop, cbW);
   box.mr = s.marginRight === 'auto' ? 0 : rl(s.marginRight, cbW);
@@ -131,6 +132,12 @@ function intrinsic(box: Box) {
     box.minContent = box.maxContent = clampIntrinsic(box, w);
     return;
   }
+  const { mn, mx } = contentSizes(box, bp);
+  box.minContent = clampIntrinsic(box, mn);
+  box.maxContent = clampIntrinsic(box, Math.max(mn, mx));
+}
+/** The narrowest and widest its content makes a box, whatever width it is given. */
+function contentSizes(box: Box, bp: number): { mn: number; mx: number } {
   let mn = 0, mx = 0;
   switch (box.inner) {
     case 'replaced': { const r = replacedIntrinsic(box); mn = r.min; mx = r.max; break; }
@@ -154,8 +161,13 @@ function intrinsic(box: Box) {
       mn += bp; mx += bp;
     }
   }
-  box.minContent = clampIntrinsic(box, mn);
-  box.maxContent = clampIntrinsic(box, Math.max(mn, mx));
+  return { mn, mx };
+}
+/** How narrow a flex item may get when it has no `min-width`: its content's size, also when its width is given. */
+export function contentMin(box: Box): number {
+  intrinsic(box);
+  const w = box.style.width;
+  return typeof w === 'number' || (typeof w === 'object' && w && 'px' in w && w.pct === 0) ? contentSizes(box, bpW(box)).mn : box.minContent;
 }
 function clampIntrinsic(box: Box, w: number) {
   const s = box.style;

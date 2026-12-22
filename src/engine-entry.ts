@@ -5,6 +5,7 @@ import type { Root, RootOptions } from 'react-dom/client';
 import { options } from './runtime/config';
 import { Engine as DrawEngine } from './engine/engine';
 import { Input } from './engine/events';
+import { Mirror } from './engine/mirror';
 import { installShims } from './engine/shims';
 import { createCanvasRoot, reconciler } from './engine/reconciler';
 import { installReactDom } from './engine/reactdom';
@@ -29,6 +30,7 @@ function start(): DrawEngine {
   installShims(eng);
   installReactDom();
   const input = new Input(eng);
+  if (options.accessibility !== false) input.mirror = new Mirror(eng, input);
   if (options.testHooks) installTestApi(eng, input, reconciler);
   return eng;
 }

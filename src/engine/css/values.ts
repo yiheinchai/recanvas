@@ -1,5 +1,6 @@
 // CSS value helpers: var() substitution, calc() evaluation, lengths, splitting.
 
+import type { ComputedStyle } from './computed';
 /** What `rem` is worth now, for values parsed after the cascade (set by it). */
 export const rootEm = { px: 16 };
 
@@ -9,11 +10,15 @@ export interface LenCtx {
   vw: number;
   vh: number;
   lineHeight?: number;
+  /** The style whose font `ch` and `ex` are measured in. */
+  style?: ComputedStyle;
 }
 
 /** A length that may depend on a percentage basis: px + pct% of basis, or a deferred function. */
 /** Has any length been given in units of the window's size? Then a new size changes styles. */
 export const viewportUnits = { used: false };
+/** `ch` and `ex` are the font's own sizes: how to measure them (set by the text module), and whether any style uses them. */
+export const fontUnits: { used: boolean; of: ((s: ComputedStyle, unit: 'ch' | 'ex') => number) | null } = { used: false, of: null };
 
 export type Len = number | { px: number; pct: number } | { fn: (basis: number) => number };
 export const AUTO = 'auto' as const;
@@ -149,8 +154,7 @@ export function unitToPx(n: number, unit: string, ctx: LenCtx): number | null {
     case 'cm': return (n * 96) / 2.54;
     case 'mm': return (n * 96) / 25.4;
     case 'q': return (n * 96) / 101.6;
-    case 'ch': return n * ctx.fontSize * 0.55;
-    case 'ex': return n * ctx.fontSize * 0.5;
+    case 'ch': case 'ex': fontUnits.used = true; return n * (ctx.style && fontUnits.of ? fontUnits.of(ctx.style, unit) : ctx.fontSize * 0.5);
     case 'lh': return n * (ctx.lineHeight ?? ctx.fontSize * 1.5);
     case 'rlh': return n * ctx.rootFontSize * 1.5;
     case 'cqw': case 'cqi': return (n * ctx.vw) / 100;

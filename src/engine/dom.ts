@@ -56,6 +56,9 @@ export const treeHooks: {
   text?: (n: CText, old: string) => void;
 } = {};
 
+/** Told what changed, for the accessibility copy (see mirror.ts): 1 attributes and state, 2 children, 4 text. */
+export const mirrorHooks: { mark?: (n: CNode, what: number) => void } = {};
+
 let nodeSeq = 1;
 
 export class CNode {
@@ -161,6 +164,7 @@ export class CNode {
     }
     host?.nodeInserted(child);
     host?.childrenChanged(this as unknown as CNode);
+    mirrorHooks.mark?.(this as unknown as CNode, 2);
     treeHooks.child?.(this, child, null, child.previousSibling, child.nextSibling);
     return child;
   }
@@ -173,6 +177,7 @@ export class CNode {
       child.parentNode = null;
       host?.nodeRemoved(child);
       host?.childrenChanged(this as unknown as CNode);
+      mirrorHooks.mark?.(this as unknown as CNode, 2);
       treeHooks.child?.(this, null, child, this.childNodes[i - 1] ?? null, this.childNodes[i] ?? null);
     }
     return child;
@@ -291,7 +296,7 @@ export class CText extends CNode {
   private _data: string;
   constructor(data: string) { super(TEXT_NODE); this._data = data; }
   get data() { return this._data; }
-  set data(v: string) { v = String(v); if (v === this._data) return; const old = this._data; this._data = v; host?.invalidateLayout(this); treeHooks.text?.(this, old); }
+  set data(v: string) { v = String(v); if (v === this._data) return; const old = this._data; this._data = v; host?.invalidateLayout(this); mirrorHooks.mark?.(this, 4); treeHooks.text?.(this, old); }
   get nodeName() { return '#text'; }
   get nodeValue() { return this._data; }
   set nodeValue(v: string | null) { this.data = v ?? ''; }
@@ -645,7 +650,7 @@ export class CElement extends CNode {
   }
   get options(): CElement[] { return this.querySelectorAll('option') as CElement[]; }
   get selectedIndex(): number { const o = this.options; const i = o.findIndex(x => x.selected); return i >= 0 ? i : (o.length ? 0 : -1); }
-  set selectedIndex(i: number) { const o = this.options; o.forEach((x, j) => (x._selected = j === i)); host?.invalidateLayout(this); }
+  set selectedIndex(i: number) { const o = this.options; o.forEach((x, j) => (x._selected = j === i)); host?.invalidateLayout(this); mirrorHooks.mark?.(this, 1); }
   get selectedOptions(): CElement[] { return this.options.filter(o => o.selected); }
   get index(): number { const s = this.closest('select'); return s ? s.options.indexOf(this) : 0; }
   get text(): string { return this.localName === 'option' ? this.textContent.replace(/[ \t\n\f\r]+/g, ' ').trim() : this.textContent; }
@@ -775,6 +780,7 @@ export class CElement extends CNode {
   getAttributeNames() { return [...this.attrs.keys()]; }
   get attributes() { return [...this.attrs].map(([name, value]) => ({ name, value, localName: name, nodeName: name })); }
   attrChanged(k: string, oldV: string | null = null, newV: string | null = null) {
+    mirrorHooks.mark?.(this, 1);
     treeHooks.attr?.(this, k, oldV);
     if (k === 'src' && this.localName === 'img') imageHooks.load?.(this);
     if (k === 'value' && this.localName === 'input' && this._value == null) host?.invalidateLayout(this);

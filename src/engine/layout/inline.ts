@@ -8,6 +8,7 @@ import { resolveLen } from '../css/values';
 import { clearTo, edgesAt, floats, nextBottom, placeFloat } from './float';
 import { isShared } from '../css/cascade';
 import { textGen } from './text';
+import { viewRoot } from '../host';
 
 // ---------------- text already laid out ----------------
 // The same text in the same style breaks and measures the same: its pieces are kept per style, and for a box that holds
@@ -189,6 +190,37 @@ function breakBefore(toks: Tok[], i: number): boolean {
 }
 
 /** Lays out inline content of `box`; returns content height. Sets box.lines, inline frags. */
+/** `text-wrap: pretty` leaves the choice of breaks to the browser, and each has its own: a real element with the same text
+ * tells where its lines start. Null for content with more than text in one font. */
+function prettyStarts(toks: Tok[], width: number, indent: number): Set<number> | null {
+  let first: (Tok & { k: 'text' }) | null = null, text = '';
+  const words: [tok: number, at: number][] = [];
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.k === 'abs') continue;
+    if (t.k === 'open' || t.k === 'close') { if (t.w) return null; continue; }
+    if (t.k !== 'text' || !collapses(t.style) || !wraps(t.style) || t.w > width) return null;
+    first ??= t;
+    if (t.font !== first.font || t.ls !== first.ls || t.ws !== first.ws) return null;
+    if (!t.space) words.push([i, text.length]);
+    text += t.space ? ' ' : t.text.slice(t.start, t.end);
+  }
+  if (!first || text.length > 5000) return null;
+  const d = document.createElement('div'), n = document.createTextNode(text), r = Document.prototype.createRange.call(document), s = d.style;
+  s.cssText = 'all:initial;position:absolute;visibility:hidden;text-wrap:pretty';
+  s.font = first.font; s.lineHeight = '20px'; s.width = `${width}px`; s.textIndent = `${indent}px`; s.letterSpacing = `${first.ls}px`; s.wordSpacing = `${first.ws}px`;
+  d.append(n); viewRoot().append(d);
+  const out = new Set<number>();
+  let y = -Infinity;
+  for (const [i, at] of words) {
+    r.setStart(n, at); r.setEnd(n, at + 1);
+    const top = r.getBoundingClientRect().top;
+    if (top > y + 10) { if (y !== -Infinity) out.add(i); y = top; }
+  }
+  d.remove();
+  return out;
+}
+
 export function layoutInline(box: Box, cw: number, definiteH: number | null): number {
   const cs = box.style;
   const only = floats?.items.length ? null : onlyText(box), kn = only && isShared(cs) ? known(only.style) : null;
@@ -320,6 +352,17 @@ export function layoutInline(box: Box, cw: number, definiteH: number | null): nu
       if (lines.length > n || lines.some(l => l.reduce((a, t) => a + (t.k === 'text' && t.space ? 0 : t.w), 0) > bw + 0.01)) lo = bw; else hi = bw;
     }
     bw = hi; lines = []; breakLines();
+  } else if (cs.textWrapStyle === 'pretty' && !beside && lines.length > 1) {
+    const starts = prettyStarts(toks, cw, indent);
+    if (starts) {
+      lines = [];
+      toks.forEach((t, i) => {
+        if (starts.has(i)) finish();
+        if (t.k === 'text' && t.space && !hasContent) return;
+        cur.push(t); if (t.k === 'text' && !t.space) hasContent = true;
+      });
+      if (cur.length) finish();
+    }
   }
 
   // ---- build line boxes ----
@@ -328,7 +371,8 @@ export function layoutInline(box: Box, cw: number, definiteH: number | null): nu
   const strutFont = fontString(cs);
   const strutM = metrics(strutFont);
   const strutLH = lineHeightPx(cs);
-  const textAlign = cs.textAlign;
+  let textAlign = cs.textAlign;
+  if (cs.direction === 'rtl') textAlign = textAlign === 'start' ? 'right' : textAlign === 'end' ? 'left' : textAlign;
   for (let li = 0; li < lines.length; li++) {
     const toksL = lines[li];
     const lastLine = li === lines.length - 1 || toksL[toksL.length - 1]?.k === 'br';

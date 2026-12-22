@@ -2,6 +2,7 @@
 
 import type { ComputedStyle } from '../css/computed';
 import { isShared } from '../css/cascade';
+import { fontUnits } from '../css/values';
 import { viewRoot } from '../host';
 
 const measureCanvas = new OffscreenCanvas(4, 4);
@@ -96,7 +97,7 @@ function ensureLoaded(font: string) {
 
 /** Bumped when a font loads: what was measured before is stale. */
 export let textGen = 0;
-export function clearTextCaches() { metricsCache.clear(); widthCache.clear(); gaps.clear(); digitWidths.clear(); textGen++; }
+export function clearTextCaches() { metricsCache.clear(); widthCache.clear(); units.clear(); gaps.clear(); digitWidths.clear(); textGen++; }
 
 const sizeOf = (font: string) => parseFloat(/([\d.]+)px/.exec(font)?.[1] ?? '0');
 const gaps = new Map<string, number>();
@@ -137,6 +138,24 @@ export function metrics(font: string): FontMetrics {
   metricsCache.set(font, m);
   return m;
 }
+
+const units = new Map<string, number>();
+/** The width of a zero (`ch`) or the x-height (`ex`) of a style's font: letter-spacing in that unit widens a letter by it. */
+fontUnits.of = (cs, unit) => {
+  const font = makeFontString(cs), k = unit + font;
+  let v = units.get(k);
+  if (v === undefined) {
+    ensureLoaded(font);
+    mctx.font = font; mctx.letterSpacing = '0px';
+    const w = mctx.measureText('x').width;
+    mctx.letterSpacing = `100${unit}`;
+    v = (mctx.measureText('x').width - w) / 100;
+    if (!(v > 0)) { mctx.letterSpacing = '0px'; v = unit === 'ch' ? mctx.measureText('0').width : metrics(font).xHeight; }
+    mctx.letterSpacing = '0px'; mFont = ''; mLs = 0;
+    units.set(k, v);
+  }
+  return v;
+};
 
 const ratioCache = new Map<string, [number, number]>();
 /** Unrounded ascent/descent (px) for `font`, derived from metrics at a large size. */
@@ -208,7 +227,8 @@ export function lineHeightPx(cs: ComputedStyle): number {
   const lh = cs.lineHeight;
   if (lh === 'normal') { const m = metrics(fontString(cs)); return m.ascent + m.descent + m.lineGap; }
   if (typeof lh === 'number') return luRound(lh);
-  return luRound(lh.num * cs.fontSize);
+  // (a number times the font size is rounded down to 1/64 px, a length to the nearest)
+  return Math.floor(lh.num * cs.fontSize * 64 + 1e-6) / 64;
 }
 
 export function applyTextTransform(t: string, tt: string): string {

@@ -15,7 +15,7 @@ export default defineConfig<Fixtures>({
   projects: Object.entries(browsers).flatMap(([name, device]) => (['dom', 'canvas'] as const).map(renderer => ({
     name: `${name}-${renderer}`, use: { ...device, viewport: { width: 1100, height: 800 }, deviceScaleFactor: 1, renderer },
     // (pixel tests open both renderers themselves)
-    testIgnore: renderer === 'dom' ? ['**/pixels.spec.ts', '**/canvas-only.spec.ts'] : [],
+    testIgnore: renderer === 'dom' ? ['**/pixels.spec.ts', '**/accessibility.spec.ts', '**/canvas-only.spec.ts'] : [],
   }))),
   webServer: [
     { command: 'npx vite preview -c examples/vite.config.ts --port 4180 --strictPort', url: 'http://localhost:4180/plain-css/', reuseExistingServer: true },

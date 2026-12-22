@@ -104,7 +104,10 @@ export function controlDefaults(): string {
   const sides = ['top', 'right', 'bottom', 'left'];
   const css = els.map((e, i) => {
     const s = getComputedStyle(e), v = (p: string) => `${p}:${s.getPropertyValue(p).replace('-webkit-standard', 'system-ui')}`;
-    return `${kinds[i][0]}{${[...['font-family', 'font-size', 'font-weight', 'box-sizing'].map(v), ...sides.flatMap(d => [v(`margin-${d}`), v(`padding-${d}`), v(`border-${d}-width`)])].join(';')}}`;
+    // (WebKit's buttons have a text colour of their own)
+    e.style.colorScheme = 'only light'; const light = s.color;
+    e.style.colorScheme = 'only dark'; const dark = s.color;
+    return `${kinds[i][0]}{color:light-dark(${light},${dark});${[...['font-family', 'font-size', 'font-weight', 'box-sizing'].map(v), ...sides.flatMap(d => [v(`margin-${d}`), v(`padding-${d}`), v(`border-${d}-width`)])].join(';')}}`;
   }).join('\n');
   for (const e of els) e.remove();
   return css;

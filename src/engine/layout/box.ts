@@ -230,6 +230,7 @@ export function buildBox(el: CElement, ctx: BuildCtx): Box | null {
       const tb = new Box(null, ps, null);
       tb.inner = 'text'; tb.outer = 'inline'; tb.text = txt; tb.pseudo = which;
       pb.children.push(tb); tb.parent = pb;
+      fixupChildren(pb);
     }
     kids.push(pb);
   };

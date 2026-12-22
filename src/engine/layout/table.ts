@@ -1,5 +1,6 @@
 // Table layout (automatic algorithm, simplified).
 
+import { viewRoot } from '../host';
 import { Box, type Edge } from './box';
 import { type Space, layoutBox, resolveEdges, resolveWidth, resolveHeight, clampW, clampH, bpW, bpH, minContent, maxContent, lt } from './layout';
 
@@ -76,6 +77,21 @@ function resolveCollapsed(t: Box, rows: Box[], cells: Cell[], nCols: number) {
     // (a shared border is drawn by one of the two cells)
     b.lastCol = end === nCols - 1; b.lastRow = last === rows.length - 1;
   }
+}
+
+let wholeHalves: boolean | null = null;
+/** A cell's share of a collapsed border: Chrome gives each side half, WebKit whole pixels (`more`: the larger part). */
+export function collapsedHalf(w: number, more: boolean): number {
+  if (wholeHalves === null) {
+    const t = document.createElement('table');
+    t.style.cssText = 'all:initial;display:table;border-collapse:collapse;position:absolute;visibility:hidden';
+    const c = t.insertRow().insertCell();
+    c.style.cssText = 'border:1px solid;padding:0';
+    viewRoot().append(t);
+    wholeHalves = c.getBoundingClientRect().left === t.getBoundingClientRect().left;
+    t.remove();
+  }
+  return wholeHalves ? (more ? Math.ceil(w / 2) : Math.floor(w / 2)) : w / 2;
 }
 
 /** Widest top/right/bottom/left border along the table's outer edges. */

@@ -1,7 +1,7 @@
 // Flexbox layout (CSS Flexible Box Layout Module Level 1, simplified where unused).
 
 import { Box } from './box';
-import { type Space, layoutBox, resolveEdges, resolveWidth, resolveHeight, clampW, clampH, bpW, bpH, minContent, maxContent, rl, lt, applyRelative } from './layout';
+import { type Space, layoutBox, resolveEdges, resolveWidth, resolveHeight, clampW, clampH, bpW, bpH, minContent, contentMin, maxContent, rl, lt, applyRelative } from './layout';
 import type { SizeVal } from '../css/computed';
 import { resolveLen } from '../css/values';
 
@@ -138,17 +138,17 @@ export function layoutFlex(box: Box, space: Space) {
       const scroll = (row ? cs.overflowX : cs.overflowY) !== 'visible' && (row ? cs.overflowX : cs.overflowY) !== 'clip';
       if (scroll) it.minMain = row ? bpW(c) : bpH(c);
       else {
-        let contentMin: number;
-        if (row) contentMin = c.inner === 'replaced' && cs.width !== 'auto' ? Math.min(minContent(c), resolveWidth(c, cs.width, cw) ?? Infinity) : minContent(c);
+        let least: number;
+        if (row) least = contentMin(c);
         else {
           const crossW = itemCrossSizeForMeasure(c, cw, s.alignItems);
           layoutBox(c, { cbW: cw, cbH: null, forcedW: crossW });
-          contentMin = c.h;
+          least = c.h;
         }
         const specified = row ? resolveWidth(c, cs.width, cw) : resolveHeight(c, cs.height, percentHBasis);
-        if (specified != null) contentMin = Math.min(contentMin, specified);
-        if (mx != null) contentMin = Math.min(contentMin, mx);
-        it.minMain = contentMin;
+        if (specified != null) least = Math.min(least, specified);
+        if (mx != null) least = Math.min(least, mx);
+        it.minMain = least;
       }
     } else it.minMain = (row ? resolveWidth(c, minV, cw) : resolveHeight(c, minV, percentHBasis)) ?? 0;
     it.hypo = Math.max(it.minMain, Math.min(it.maxMain, it.base));
@@ -175,7 +175,7 @@ export function layoutFlex(box: Box, space: Space) {
     // column with indefinite height: main size = content
     finalMain = containerMain;
   }
-  for (const line of lines) resolveFlexible(line, finalMain, mainGap);
+  for (const line of lines) resolveFlexible(line, finalMain, mainGap, row);
   // ---- cross sizes ----
   const crossAvail = row ? ch : cw;
   for (const line of lines) {
@@ -317,7 +317,7 @@ export function layoutFlex(box: Box, space: Space) {
     if (ch == null && Math.abs(h - bpH(box) - finalMain) > 0.01) {
       // height changed by min/max: re-resolve with new main size
       const nm = h - bpH(box);
-      for (const line of lines) resolveFlexible(line, nm, mainGap);
+      for (const line of lines) resolveFlexible(line, nm, mainGap, row);
       let pos = 0;
       const free = nm - lines[0].reduce((a, it) => a + it.target + it.mainMargin, 0) - mainGap * Math.max(0, lines[0].length - 1);
       const j = jc;
@@ -362,7 +362,7 @@ function itemCrossSizeForMeasure(c: Box, cw: number, alignItems: string): number
   return clampW(c, Math.min(Math.max(minContent(c), cw - c.ml - c.mr), maxContent(c)), cw);
 }
 
-function resolveFlexible(line: Item[], main: number, gap: number) {
+function resolveFlexible(line: Item[], main: number, gap: number, row: boolean) {
   const used = line.reduce((a, it) => a + it.hypo + it.mainMargin, 0) + gap * Math.max(0, line.length - 1);
   const growing = used < main;
   for (const it of line) {
@@ -382,8 +382,10 @@ function resolveFlexible(line: Item[], main: number, gap: number) {
     if (growing) {
       for (const it of unfrozen) it.target = it.base + (sumFactors > 0 ? (free * it.grow) / sumFactors : 0);
     } else {
-      const sumScaled = unfrozen.reduce((a, it) => a + it.shrink * it.base, 0);
-      for (const it of unfrozen) it.target = it.base + (sumScaled > 0 ? (free * it.shrink * it.base) / sumScaled : 0);
+      // (in proportion to the size without padding and borders)
+      const inner = (it: Item) => it.shrink * Math.max(0, it.base - (row ? bpW(it.box) : bpH(it.box)));
+      const sumScaled = unfrozen.reduce((a, it) => a + inner(it), 0);
+      for (const it of unfrozen) it.target = it.base + (sumScaled > 0 ? (free * inner(it)) / sumScaled : 0);
     }
     // clamp & freeze
     let totalViolation = 0;

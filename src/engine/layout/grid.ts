@@ -312,7 +312,7 @@ export function gridIntrinsic(box: Box): { min: number; max: number } {
   const { tracks, pl } = columnsOf(box, inOrder(kids), null, g, ctx);
   const contribMin = (it: GItem) => minContent(it.box) + it.box.ml + it.box.mr;
   const contribMax = (it: GItem) => maxContent(it.box) + it.box.ml + it.box.mr;
-  const mins = sizeTracks(tracks, null, g, pl.items, 'col', (it) => contribMin(it), false);
+  const mins = sizeTracks(tracks, 0, g, pl.items, 'col', (it) => contribMin(it), false);
   const maxs = sizeTracks(tracks, null, g, pl.items, 'col', (it, k) => k === 'min' ? contribMin(it) : contribMax(it), false);
   const sumMin = mins.reduce((a, b) => a + b, 0) + g * Math.max(0, tracks.length - 1);
   const sumMax = maxs.reduce((a, b) => a + b, 0) + g * Math.max(0, tracks.length - 1);

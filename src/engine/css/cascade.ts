@@ -579,8 +579,8 @@ export class StyleEngine {
     return v;
   }
 
-  lenCtx(fontSize: number): LenCtx {
-    return { fontSize, rootFontSize: this.rootFontSize, vw: this.vp.w, vh: this.vp.h };
+  lenCtx(fontSize: number, style?: ComputedStyle): LenCtx {
+    return { style, fontSize, rootFontSize: this.rootFontSize, vw: this.vp.w, vh: this.vp.h };
   }
 
   /** Compute style for an element (or one of its pseudo-elements) given its parent's computed style. Elements with the
@@ -665,15 +665,16 @@ export class StyleEngine {
       raw = { cs, em: decls.some(d => { const v = d.value.includes('var(') ? substituteAll(d.value, n => cs.vars.get(n)) ?? '' : d.value; return FONT_RELATIVE.test(v) || (v.includes('%') && /^(line-height|letter-spacing|word-spacing)$/.test(d.name)); }) };
       (m.raws ??= new Map()).set(pk + '|' + parentDisplay, raw);
     }
-    if (fs !== undefined && raw.em) return null;
+    if (raw.em && (fs !== undefined || el.inlineStyle.has('font-family'))) return null;
     const cs = cloneStyle(raw.cs);
-    const env: ComputeEnv = { ctx: this.lenCtx(cs.fontSize), parent, isRoot: false };
+    const env: ComputeEnv = { ctx: this.lenCtx(cs.fontSize, cs), parent, isRoot: false };
     for (const [css, key] of INDEPENDENT) {
       const v = el.inlineStyle.get(css);
       if (v != null && !/^\s*(inherit|unset)\s*$/i.test(v) && !cs.specifiedKeys?.includes(key)) cs.specifiedKeys = [...(cs.specifiedKeys ?? []), key];
     }
-    if (fs !== undefined) { this.applyInline(cs, 'font-size', fs, { ...env, ctx: this.lenCtx(parent.fontSize) }); env.ctx = this.lenCtx(cs.fontSize); }
-    for (const [name, value] of el.inlineStyle) if (name !== 'font-size') this.applyInline(cs, name, value, env);
+    if (fs !== undefined) { this.applyInline(cs, 'font-size', fs, { ...env, ctx: this.lenCtx(parent.fontSize, parent) }); env.ctx = this.lenCtx(cs.fontSize, cs); }
+    for (const n of FONT_PROPS) { const v = el.inlineStyle.get(n); if (v !== undefined) this.applyInline(cs, n, v, env); }
+    for (const [name, value] of el.inlineStyle) if (name !== 'font-size' && !FONT_PROPS.includes(name)) this.applyInline(cs, name, value, env);
     if (cs.textAlign === '-webkit-center') cs.textAlign = parent.textAlign === 'start' ? 'center' : parent.textAlign;
     if (/currentcolor/i.test(cs.color)) cs.color = cs.color.replace(/currentcolor/gi, parent.color);
     finalizeStyle(cs, env, parentDisplay);
@@ -777,16 +778,18 @@ export class StyleEngine {
       }
     }
     cs.vars = vars;
-    const env: ComputeEnv = { ctx: this.lenCtx(parent ? parent.fontSize : 16), parent, isRoot };
+    const env: ComputeEnv = { ctx: this.lenCtx(parent ? parent.fontSize : 16, parent ?? undefined), parent, isRoot };
     const apply = (name: string, raw: string) => this.applyDecl(cs, name, raw, env);
     // font-size first (em basis), then root font size, then the rest
     const fs = spec.get('font-size');
     if (fs !== undefined) apply('font-size', fs);
     if (isRoot) this.rootFontSize = cs.fontSize;
-    env.ctx = this.lenCtx(cs.fontSize);
+    env.ctx = this.lenCtx(cs.fontSize, cs);
+    // (what `ch` and `ex` are measured in)
+    for (const n of FONT_PROPS) { const v = spec.get(n); if (v !== undefined) apply(n, v); }
     const lh = spec.get('line-height');
     for (const [name, raw] of spec) {
-      if (name === 'font-size' || name === 'line-height') continue;
+      if (name === 'font-size' || name === 'line-height' || FONT_PROPS.includes(name)) continue;
       apply(name, raw);
     }
     if (lh !== undefined) apply('line-height', lh);
@@ -800,6 +803,7 @@ export class StyleEngine {
 
 const INITIAL = new ComputedStyle();
 const NO_DECLS: Decl[] = [];
+const FONT_PROPS = ['font-family', 'font-weight', 'font-style', 'font-stretch'];
 /** Inline properties other values are computed from. */
 const INLINE_BASE = new Set(['font', 'all', 'zoom', 'direction', 'writing-mode']);
 const FONT_RELATIVE = /(?:^|[^\w])-?\d*\.?\d+(?:em|ex|ch|lh|cap|ic)\b/i;

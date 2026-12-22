@@ -869,7 +869,7 @@ export function paintDecorations(b: Box) {
   if (s.boxShadow !== 'none') paintShadows(b, x, y, w, h, r, true);
   if (b.edges) {
     // collapsed borders are drawn full width, centred on the grid lines; a shared one by the cell right of it or below
-    const e = b.edges, o: Edge = { w: 0, style: 'none', color: 'transparent' }, [t0, r0, b0, l0] = [b.bt, b.br, b.bb, b.bl];
+    const e = b.edges, o: Edge = { w: 0, style: 'none', color: 'transparent' }, [t0, r0, b0, l0] = [e[0].w - b.bt, e[1].w - b.br, e[2].w - b.bb, e[3].w - b.bl];
     const X = Math.round(b.ax - l0), Y = Math.round(b.ay - t0), W = Math.round(b.ax + b.w + r0) - X, H = Math.round(b.ay + b.h + b0) - Y;
     if (e[3].w) paintEdges([o, o, o, e[3]], X, Y, W, H, null);
     if (e[1].w && b.lastCol) paintEdges([o, e[1], o, o], X, Y, W, H, null);

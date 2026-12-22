@@ -1,8 +1,9 @@
 // Input: native events on the window → hit testing → virtual dispatch (window/document listeners,
 // virtual-node listeners and React props), default actions, focus, hover/active, text editing via a proxy.
 
-import { CElement, CNode, CText, cdoc, ELEMENT_NODE, TEXT_NODE, pointerHooks, eventHooks, editHooks, topLayer } from './dom';
+import { CElement, CNode, CText, cdoc, ELEMENT_NODE, TEXT_NODE, pointerHooks, eventHooks, editHooks, topLayer, mirrorHooks } from './dom';
 import { elementsOf, failing, formDataOf, isDisabled, messageOf, validityOf, willValidate } from './forms';
+import type { Mirror } from './mirror';
 import { matchState, isTextField } from './css/selector';
 import { registry, nativeAdd, VIRTUAL_TYPES, type RegListener } from '../runtime/listeners';
 import { originOf, realActive, viewHost, viewRoot } from './host';
@@ -227,7 +228,11 @@ interface TouchTrack { target: CNode; scroller: CElement | null; lastX: number; 
 
 export class Input {
   eng: Engine;
+  /** Takes the keystrokes for the focused text field: `area`, or `secret` for passwords. */
   proxy: HTMLTextAreaElement;
+  private area: HTMLTextAreaElement;
+  private secret: HTMLInputElement;
+  mirror: Mirror | null = null;
   proxyFor: CElement | null = null;
   lastPointer: { x: number; y: number; type: string } | null = null;
   downTarget = new Map<number, CNode>();
@@ -242,13 +247,17 @@ export class Input {
 
   constructor(eng: Engine) {
     this.eng = eng;
-    const p = document.createElement('textarea');
-    p.setAttribute('aria-hidden', 'true');
-    p.setAttribute('autocomplete', 'off');
-    p.tabIndex = -1;
-    p.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;transform-origin:0 0;padding:0;border:0;margin:0;resize:none;overflow:hidden;font-size:16px;line-height:1;color:transparent;background:transparent;caret-color:transparent;pointer-events:none;z-index:-1;white-space:pre;outline:none';
-    viewRoot().appendChild(p);
-    this.proxy = p;
+    const make = <T extends HTMLElement>(p: T): T => {
+      p.setAttribute('aria-hidden', 'true');
+      p.setAttribute('autocomplete', 'off');
+      p.tabIndex = -1;
+      p.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;transform-origin:0 0;padding:0;border:0;margin:0;resize:none;overflow:hidden;font-size:16px;line-height:1;color:transparent;background:transparent;caret-color:transparent;pointer-events:none;z-index:-1;white-space:pre;outline:none';
+      viewRoot().appendChild(p);
+      return p;
+    };
+    this.proxy = this.area = make(document.createElement('textarea'));
+    // (so that the browser, its keyboard and screen readers treat a password as one)
+    this.secret = document.createElement('input'); this.secret.type = 'password'; make(this.secret);
     eng.dispatchSimple = (el, type, bubbles) => this.simple(el, type, { bubbles });
     eng.fireEvent = (el, type, init) => { this.simple(el, type, { bubbles: true, ...init }); };
     eng.focusImpl = (el, opts) => this.setFocus(el, opts);
@@ -270,7 +279,7 @@ export class Input {
         return !ev.defaultPrevented;
       } finally { html.parentNode = linked; }
     };
-    eng.onFocusLost = () => { this.deactivateProxy(); };
+    eng.onFocusLost = () => { this.deactivateProxy(); this.mirror?.focusMoved(); };
     pointerHooks.capture = (el, id) => { this.capture.set(id, el); this.simple(el, 'gotpointercapture', { bubbles: true, pointerId: id }); };
     pointerHooks.release = (el, id) => { if (this.capture.get(id) === el) { this.capture.delete(id); this.simple(el, 'lostpointercapture', { bubbles: true, pointerId: id }); } };
     pointerHooks.has = (el, id) => this.capture.get(id) === el;
@@ -304,9 +313,9 @@ export class Input {
   install() {
     const w = window;
     const on = (type: string, fn: (e: Event) => void, opts: AddEventListenerOptions = { capture: true, passive: false }) => nativeAdd(w, type, ((e: Event) => { if (!replayed.has(e)) fn(e); }) as EventListener, opts);
-    for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) on(t, e => this.onPointer(e as PointerEvent));
-    for (const t of ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'contextmenu', 'auxclick']) on(t, e => this.onMouse(e as MouseEvent));
-    for (const t of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) on(t, e => this.onTouch(e as TouchEvent));
+    for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) on(t, e => { if (!this.fromMirror(e)) this.onPointer(e as PointerEvent); });
+    for (const t of ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'contextmenu', 'auxclick']) on(t, e => { if (!this.fromMirror(e)) this.onMouse(e as MouseEvent); });
+    for (const t of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) on(t, e => { if (!this.fromMirror(e)) this.onTouch(e as TouchEvent); });
     on('wheel', e => this.onWheel(e as WheelEvent));
     for (const t of ['keydown', 'keyup', 'keypress']) on(t, e => this.onKey(e as KeyboardEvent));
     on('input', e => this.onProxyInput(e as InputEvent));
@@ -324,6 +333,21 @@ export class Input {
     on('focusout', e => { if (originOf(e) === this.proxy && !this.suppressNativeBlur) this.onProxyBlur(); });
     on('scroll', () => { if (this.lastPointer?.type === 'mouse') this.updateHover(this.lastPointer.x, this.lastPointer.y, null); this.positionProxy(); }, { capture: true, passive: true });
     on('blur', e => { if (e.target === window) { /* window lost focus: keep virtual focus */ } }, { capture: false });
+  }
+
+  /** Assistive technology pressed something in the accessibility copy: press what it stands for. */
+  private fromMirror(e: Event): boolean {
+    const el = this.mirror?.target(e);
+    if (!el) return false;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.type === 'click' && !isDisabled(el)) { if (this.eng.isFocusable(el)) this.setFocus(el, { preventScroll: true }); el.click(); }
+    return true;
+  }
+  /** Assistive technology gave a control a value. */
+  setByUser(el: CElement, v: string) {
+    if (isDisabled(el) || el.readOnly) return;
+    el.value = v;
+    this.commitValue(el, 'input'); this.commitValue(el, 'change');
   }
 
   /** Did it happen on the drawn page (or on nothing in particular), rather than on a real element of someone else's? */
@@ -716,6 +740,7 @@ export class Input {
 
   // ---------------- dialogs and popovers ----------------
   topLayerChanged(el: CElement, on: boolean) {
+    mirrorHooks.mark?.(el, 1);
     this.eng.topLayerChanged(el);
     const o = el as CElement & { _before?: CElement | null };
     if (on) {
@@ -927,8 +952,8 @@ export class Input {
   keyDefault(e: KeyboardEvent, target: CNode) {
     const el = target.nodeType === ELEMENT_NODE ? target as CElement : null;
     if (e.key === 'Tab') {
-      e.preventDefault();
-      this.moveFocus(e.shiftKey ? -1 : 1);
+      // (past the last field the browser takes the focus on, to other parts of the page or its own controls)
+      if (this.moveFocus(e.shiftKey ? -1 : 1)) e.preventDefault(); else this.setFocus(null);
       return;
     }
     if (e.key === 'Escape') {
@@ -1048,9 +1073,9 @@ export class Input {
     const pos = out.filter(e => e.tabIndex > 0).sort((a, b) => a.tabIndex - b.tabIndex);
     return [...pos, ...out.filter(e => e.tabIndex === 0)];
   }
-  moveFocus(dir: number) {
+  moveFocus(dir: number): boolean {
     const list = this.focusables();
-    if (!list.length) return;
+    if (!list.length) return false;
     const cur = this.eng.focusEl;
     let i = cur ? list.indexOf(cur) : -1;
     if (i < 0 && cur) {
@@ -1058,11 +1083,13 @@ export class Input {
       i = list.findIndex(x => (cur.compareDocumentPosition(x) & 4) !== 0) - (dir > 0 ? 1 : 0);
     }
     let ni = i + dir;
-    if (ni >= list.length) ni = 0; if (ni < 0) ni = list.length - 1;
+    if (!cur && dir < 0) ni = list.length - 1;
+    if (ni >= list.length || ni < 0) return false;
     this.keyboardFocus = true;
     this.setFocus(list[ni], undefined, true);
     const t = list[ni];
     if (isTextField(t)) { t.setSelectionRange(0, t.value.length); this.syncProxyFromEl(); }
+    return true;
   }
 
   // ---------------- focus ----------------
@@ -1096,6 +1123,7 @@ export class Input {
     }
     eng.caretOn = true;
     eng.invalidatePaint();
+    this.mirror?.focusMoved();
   }
 
   /** Leaving a text field, or Enter in it: `change` if its value is not what it was. */
@@ -1113,7 +1141,9 @@ export class Input {
   activateProxy(el: CElement) {
     this.proxyFor = el;
     this.blink();
-    const p = this.proxy;
+    const p = el.type === 'password' ? this.secret as unknown as HTMLTextAreaElement : this.area;
+    if (p !== this.proxy) { const old = this.proxy; this.proxy = p; old.value = ''; old.setAttribute('aria-hidden', 'true'); }
+    if (this.mirror) { p.removeAttribute('aria-hidden'); this.mirror.describe(p, el); }
     if (p.value !== el.value) p.value = el.value;
     const im = el.getAttribute('inputmode') ?? (el.type === 'email' ? 'email' : el.type === 'number' ? 'decimal' : el.type === 'tel' ? 'tel' : el.type === 'url' ? 'url' : el.type === 'search' ? 'search' : 'text');
     p.inputMode = im;
@@ -1125,7 +1155,9 @@ export class Input {
     try { p.setSelectionRange(el.selectionStart_, el.selectionEnd_, el.selectionDirection_); } catch { /* ignore */ }
   }
   deactivateProxy() {
+    const was = this.proxyFor;
     this.proxyFor = null;
+    if (was) { mirrorHooks.mark?.(was, 1); this.proxy.setAttribute('aria-hidden', 'true'); if (this.proxy as HTMLElement === this.secret) this.secret.value = ''; }
     if (realActive() === this.proxy) { this.suppressNativeBlur = true; this.proxy.blur(); this.suppressNativeBlur = false; }
   }
   positionProxy() {

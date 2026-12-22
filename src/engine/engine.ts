@@ -1,6 +1,6 @@
 // The canvas engine: virtual document → styles → boxes → layout → paint, plus the Host geometry API.
 
-import { topLayer, CElement, CNode, CText, cdoc, setHost, ELEMENT_NODE, TEXT_NODE, type Host, imageHooks, selectorHooks, canvasHooks, svgHooks, isNaturallyFocusable } from './dom';
+import { topLayer, CElement, CNode, CText, cdoc, setHost, ELEMENT_NODE, TEXT_NODE, type Host, imageHooks, selectorHooks, canvasHooks, svgHooks, isNaturallyFocusable, mirrorHooks } from './dom';
 import { installFilter } from './raster/filter';
 import { containerSize } from './css/containers';
 import { StyleEngine, collectStyleTexts, explicitInherit, inheritedChange, dropStyleKey, cloneStyle, ownStyle } from './css/cascade';
@@ -17,7 +17,7 @@ import { Compositor } from './compositor';
 import { Damager } from './damage';
 import { viewRoot } from './host';
 import { contentText, countAll, countedText } from './counters';
-import { resolveLen, type Len } from './css/values';
+import { fontUnits, resolveLen, type Len } from './css/values';
 import { isDisabled } from './forms';
 import { hideContainer, syncTwins, twinFor } from './twins';
 import { options } from '../runtime/config';
@@ -208,7 +208,7 @@ export class Engine implements Host {
     selectorHooks.queryAll = (root, sel, first) => qsa(root, sel, first);
     imageHooks.load = el => this.loadImage(el);
     this.initCanvasHooks();
-    onFontLoaded(() => { clearTextCaches(); this.invalidateLayout(); });
+    onFontLoaded(() => { clearTextCaches(); if (fontUnits.used) { this.styles.clearMedia(); this.restyleAll(); } this.invalidateLayout(); });
     this.measureViewport();
     window.addEventListener('resize', () => this.resized());
     window.visualViewport?.addEventListener('resize', () => { this.measureViewport(); this.invalidateLayout(); });
@@ -392,6 +392,7 @@ export class Engine implements Host {
   }
   /** A form control's value, checkedness or the like changed. */
   invalidateForm(el: CElement) {
+    mirrorHooks.mark?.(el, 1);
     const d = this.styles.deps, r = d.formReach();
     if (r === 3) { this.restyleAll(); return; }
     this.invalidateStyle(el, r === 1);
@@ -688,7 +689,7 @@ export class Engine implements Host {
         if (k.inner === 'text' && k.node && k.node.parentNode === el) k.style = cs;
         else if (k.pseudo && k.el === null && k.node === el) {
           const ps = k.pseudo === 'marker' ? el.pseudo.marker : k.pseudo === 'before' ? el.pseudo.before : el.pseudo.after;
-          if (ps) { k.style = ps; for (const t of k.children) if (t.inner === 'text') t.style = ps; }
+          if (ps) { k.style = ps; for (const t of k.children) if (t.inner === 'text') t.style = ps; else if (t.anonymous) { t.style = anonStyle(ps, t.style.display); for (const u of t.children) if (u.inner === 'text') u.style = ps; } }
         } else if (k.anonymous) { k.style = anonStyle(cs, k.style.display); for (const t of k.children) fix(t); }
       };
       for (const k of b.children) fix(k);
@@ -733,6 +734,7 @@ export class Engine implements Host {
         (el as CElement & { _phStyle?: ComputedStyle | null })._phStyle = el.pseudo.placeholder ?? null;
       }
       this.styledCount++;
+      if (mirrorHooks.mark && (prev ? prev.display !== cs.display || prev.visibility !== cs.visibility : true)) mirrorHooks.mark(el, 1);
       {
         let lv: number = prev ? (prev === cs ? 0 : styleDiff(prev, cs)) : 3;
         if (pp && lv < 3) {
@@ -1200,9 +1202,9 @@ export class Engine implements Host {
     let r = b.ax + b.w, bt = b.ay + b.h;
     if (root) { r += Math.max(0, b.mr); bt += Math.max(0, b.mb); }
     if (b.style.position === 'fixed' && !root) return { r: -Infinity, b: -Infinity };
-    if (b.lines) for (const l of b.lines) { bt = Math.max(bt, b.ay + l.top + l.height); for (const f of l.frags) r = Math.max(r, b.ax + f.x + f.w); }
     const clips = b.style.overflowX !== 'visible' || b.style.overflowY !== 'visible';
     if (!clips || root) {
+      if (b.lines) for (const l of b.lines) { bt = Math.max(bt, b.ay + l.top + l.height); for (const f of l.frags) r = Math.max(r, b.ax + f.x + f.w); }
       for (const c of b.children) {
         if (c.inner === 'text') continue;
         const e = this.extents(c, false);
@@ -1682,6 +1684,7 @@ export class Engine implements Host {
     const s = this.svgRoot(el);
     if (!s) return { x: 0, y: 0, width: 0, height: 0 };
     const r = rectIn(el, s.root, s.w, s.h);
+    if (Number.isNaN(r.x)) return { x: 0, y: 0, width: 0, height: 0 };
     return this.clientRectOf(s.b, s.x + r.x, s.y + r.y, r.w, r.h);
   }
   /** SVG: getBBox, and the matrices from an element's coordinates to its outer <svg> and to the window. */

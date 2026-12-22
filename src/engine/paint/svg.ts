@@ -250,7 +250,8 @@ export function matrixIn(el: CElement, root: CElement, w: number, h: number): { 
 /** The box an element covers inside the outer <svg>'s content box, in pixels. */
 export function rectIn(el: CElement, root: CElement, w: number, h: number): Bounds {
   const { m, vw, vh } = matrixIn(el, root, w, h);
-  return moved(bboxOf(el, vw, vh, true), m);
+  if (HIDDEN.has(el.localName) || el.localName === 'stop') return { x: NaN, y: NaN, w: 0, h: 0 };
+  return moved(bboxOf(el, vw, vh), m);
 }
 
 function moved(b: { x: number; y: number; w: number; h: number }, m: DOMMatrix | null) {
