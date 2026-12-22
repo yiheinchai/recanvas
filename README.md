@@ -222,7 +222,7 @@ kept up at 60 frames per second in most of the moving scenarios, at the price of
 when scrolling a long page in WebKit. The only two results better than the DOM's are WebKit's, for loading the long list and
 for running 300 CSS animations, and headless WebKit without a graphics card is no reason to expect the same on an iPhone.
 
-Canvas also costs a download: 236 KB gzipped for the engine, in place of 62 KB for react-dom's client (a page loads the one it uses).
+Canvas also costs a download: 237 KB gzipped for the engine, in place of 62 KB for react-dom's client (a page loads the one it uses).
 
 ## Testing your app
 
