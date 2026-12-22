@@ -17,7 +17,8 @@ export default defineConfig<Fixtures>({
     // (pixel tests open both renderers themselves)
     testIgnore: renderer === 'dom' ? ['**/pixels.spec.ts', '**/accessibility.spec.ts', '**/fallback.spec.ts', '**/{device,late,scroll,embeds}.spec.ts'] : [],
   }))),
-  webServer: [
+  // (react-versions.mjs serves the one page it needs)
+  webServer: process.env.RECANVAS_FEATURES_URL ? undefined : [
     { command: 'npx vite preview -c examples/vite.config.ts --port 4180 --strictPort', url: 'http://localhost:4180/plain-css/', reuseExistingServer: true },
     { command: 'npx vite preview -c test/vite.config.ts --port 4181 --strictPort', url: 'http://localhost:4181/features/', reuseExistingServer: true },
   ],
