@@ -27,6 +27,7 @@ test('Radix menu by mouse and keyboard', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(page.getByRole('menuitem', { name: /New tab/ })).toBeFocused();
   await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: /New window/ })).toBeFocused(); // (the menu moves the focus a moment after the key)
   await page.keyboard.press('ArrowDown');
   await expect(page.getByRole('menuitem', { name: 'Close' })).toBeFocused();
   await page.keyboard.press('Enter');
