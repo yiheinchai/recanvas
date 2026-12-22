@@ -103,3 +103,44 @@ test('units of the window', async ({ page, log }) => {
   });
   expect(got).toBe('0.250 0.500 0.036 0.100');
 });
+test('a field whose value comes back late keeps the order of what is typed', async ({ page, log }) => {
+  await log();
+  const field = page.getByRole('textbox', { name: 'Slow' });
+  await field.pressSequentially('harbour', { delay: 90 });
+  await expect(field).toHaveValue('harbour');
+  await field.evaluate((e: HTMLInputElement) => { setTimeout(() => e.setSelectionRange(0, 4), 30); });
+  await page.waitForTimeout(100);
+  await page.keyboard.type('P');
+  await expect(field).toHaveValue('Pour');
+});
+test('text found in the page is wrapped in an element, and unwrapped again', async ({ page, log }) => {
+  await log();
+  const got = await page.evaluate(() => {
+    const at = document.querySelector('h1, h2')!.parentElement!, box = document.createElement('div');
+    box.innerHTML = '<p>The harbour <b>wall</b></p>'; at.append(box);
+    const text = document.createTreeWalker(at.lastElementChild!, NodeFilter.SHOW_TEXT).nextNode()!, r = document.createRange();
+    r.setStart(text, 4); r.setEnd(text, 11);
+    const was = r.getBoundingClientRect(), mark = document.createElement('mark');
+    r.surroundContents(mark);
+    const p = mark.parentNode as HTMLElement, now = mark.getBoundingClientRect(), found = document.querySelectorAll('mark').length;
+    const out = [mark.textContent, mark.isConnected, found, p.innerHTML, Math.abs(was.width - now.width) < 1 && Math.abs(was.left - now.left) < 1];
+    p.replaceChild(document.createTextNode(mark.textContent), mark); p.normalize();
+    out.push(p.innerHTML, p.childNodes.length, mark.isConnected);
+    box.remove();
+    return out;
+  });
+  expect(got).toEqual(['harbour', true, 1, 'The <mark>harbour</mark> <b>wall</b>', true, 'The harbour <b>wall</b>', 2, false]);
+});
+test('white space at the end of a line has a place, without a width', async ({ page, log }) => {
+  await log();
+  const got = await page.evaluate(() => {
+    const at = document.querySelector('h1, h2')!.parentElement!, box = document.createElement('div');
+    box.innerHTML = '<p>quay </p>'; at.append(box);
+    const text = document.createTreeWalker(box, NodeFilter.SHOW_TEXT).nextNode()!, r = document.createRange();
+    r.setStart(text, 0); r.setEnd(text, 4); const word = r.getBoundingClientRect();
+    r.setStart(text, 4); r.setEnd(text, 5); const space = r.getBoundingClientRect();
+    box.remove();
+    return [space.width, Math.abs(space.left - word.right) < 1, space.top === word.top];
+  });
+  expect(got).toEqual([0, true, true]);
+});

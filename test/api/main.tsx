@@ -13,6 +13,9 @@ function Pending() { const { pending } = useFormStatus(); return <button type="s
 const later = new Promise<string>(r => setTimeout(() => r('loaded'), 200));
 function Later() { return <p data-testid="later">{use(later)}</p>; }
 
+/** A field whose state lives elsewhere (a router, a store) and comes back a moment after each key. */
+function Slow() { const [v, setV] = useState(''); return <input aria-label="Slow" value={v} onChange={e => { const t = e.target.value; setTimeout(() => setV(t), 30); }} />; }
+
 function One() {
   const [n, setN] = useState(0), [tip, setTip] = useState(false), [size, setSize] = useState('');
   const box = useRef<HTMLDivElement>(null);
@@ -35,6 +38,7 @@ function One() {
         {tip && <Tip />}
         <Suspense fallback={<p data-testid="later">waiting</p>}><Later /></Suspense>
         <form action={save}><input name="note" aria-label="Note" defaultValue="hello" /><Pending /></form>
+        <Slow />
         <p data-testid="saved">{saving ? '…' : saved}</p>
         <p data-testid="version">{version === ReactDOM.version ? 'same' : 'different'}</p>
       </section>

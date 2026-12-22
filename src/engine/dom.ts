@@ -630,6 +630,7 @@ export class CElement extends CNode {
     this.selectionStart_ = this.selectionEnd_ = v.length;
     host?.invalidateLayout(this);
     host?.invalidateForm(this);
+    editHooks.selectionChanged?.(this);
   }
   get defaultValue() { return this.localName === 'textarea' ? this.textContent : this.getAttribute('value') ?? ''; }
   /** As in the DOM: a textarea's default value is its text content, an input's is its value attribute. */
@@ -670,9 +671,9 @@ export class CElement extends CNode {
   get text(): string { return this.localName === 'option' ? this.textContent.replace(/[ \t\n\f\r]+/g, ' ').trim() : this.textContent; }
   get label(): string { const a = this.getAttribute('label'); return a != null && (a !== '' || this.localName !== 'option') ? a : this.localName === 'option' ? this.text : ''; }
   get selectionStart() { return this.selectionStart_; }
-  set selectionStart(v: number) { this.selectionStart_ = v; this.paintChanged(); }
+  set selectionStart(v: number) { this.setSelectionRange(v, Math.max(v, this.selectionEnd_), this.selectionDirection_); }
   get selectionEnd() { return this.selectionEnd_; }
-  set selectionEnd(v: number) { this.selectionEnd_ = v; this.paintChanged(); }
+  set selectionEnd(v: number) { this.setSelectionRange(Math.min(this.selectionStart_, v), v, this.selectionDirection_); }
   private paintChanged() { if (host?.damageElement) host.damageElement(this); else host?.invalidatePaint(); }
   get selectionDirection() { return this.selectionDirection_; }
   setSelectionRange(s: number, e: number, dir: 'forward' | 'backward' | 'none' = 'none') {

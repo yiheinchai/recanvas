@@ -10,7 +10,7 @@ import { Animator } from './anim';
 import type { ComputedStyle } from './css/computed';
 import { matchState, querySelectorAll as qsa, matchesList, parseSelectorList, isTextField } from './css/selector';
 import { cellRestyled } from './layout/table';
-import { Box, buildBox, anonStyle, bumpBuild, bumpPass, touch, touchNext, passGen, type BuildCtx } from './layout/box';
+import { Box, buildBox, anonStyle, bumpBuild, bumpPass, touch, touchNext, passGen, type BuildCtx, type TextFrag } from './layout/box';
 import { layoutBox, preLayoutBox, assignWithin, layoutAbsChildren, assignContainingBlocks, bumpGen, fixStaleInternals } from './layout/layout';
 import { facesChanged, fontsLoading, measure, onFontLoaded, clearTextCaches, metrics, fontString, lineHeightPx } from './layout/text';
 import { deviceInk, layerInk, beginFrame, computeAbsolute, establishesSC, chainOf, transformMatrix, collect, collectAt, collectZ, stable, contentOps, type PaintEnv, type Op, type Layers, radii, wrapTextareaLines } from './paint/paint';
@@ -1765,18 +1765,25 @@ export class Engine implements Host {
     const owner = this.ifcOwner(tb);
     if (!owner?.lines) return [];
     const out: DOMRect[] = [];
+    const rect = (f: TextFrag, pre: number, w: number) => {
+      const m = metrics(f.font), r = this.clientRectOf(owner, owner.ax + f.x + pre, owner.ay + f.baseline - m.ascent, w, m.ascent + m.descent, false);
+      out.push(new DOMRect(r.x, r.y, r.width, r.height));
+    };
+    let first = null as TextFrag | null, before = null as TextFrag | null;
     // map node data offsets to processed text offsets (whitespace collapsing keeps indices close enough)
     for (const l of owner.lines) for (const f of l.frags) {
       if (f.box !== tb) continue;
+      first ??= f; if (f.end <= start) before = f;
       const a = Math.max(start, f.start), e = Math.min(end, f.end);
       if (e <= a && !(start === end && start >= f.start && start <= f.end)) continue;
       const { letterSpacing: ls, wordSpacing: ws } = tb.style;
       const pre = measure(f.font, f.text.slice(f.start, a), ls, ws);
       const w = measure(f.font, f.text.slice(a, e), ls, ws);
-      const m = metrics(f.font);
-      const r = this.clientRectOf(owner, owner.ax + f.x + pre, owner.ay + f.baseline - m.ascent, w, m.ascent + m.descent, false);
-      out.push(new DOMRect(r.x, r.y, r.width, r.height));
+      rect(f, pre, w);
     }
+    // (white space that is not drawn, as at the end of a line, is at the end of the text before it, without a width)
+    const near = before ?? first;
+    if (!out.length && near) rect(near, near === before ? measure(near.font, near.text.slice(near.start, near.end), tb.style.letterSpacing, tb.style.wordSpacing) : 0, 0);
     return out;
   }
 

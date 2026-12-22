@@ -172,6 +172,8 @@ class VTreeWalker {
   previousSibling(): CNode | null { let s = this.currentNode.previousSibling; while (s && !this.ok(s)) s = s.previousSibling; if (s) this.currentNode = s; return s; }
 }
 
+/** A real element that was put into the drawn tree stands for what is drawn of it. */
+const drawnFor = (n: CNode | Node): CNode | Node => (n instanceof CNode ? n : twinOf(n) ?? n);
 export class VRange {
   startContainer: CNode | null = null; startOffset = 0; endContainer: CNode | null = null; endOffset = 0;
   real: Range | null = null;
@@ -184,14 +186,14 @@ export class VRange {
     for (let n = this.endContainer; n; n = n.parentNode) if (a.has(n)) return n;
     return null;
   }
-  setStart(n: CNode | Node, o: number) { if (!this.isV(n)) return this.realRange().setStart(n as Node, o); this.startContainer = n as CNode; this.startOffset = o; if (!this.endContainer) { this.endContainer = n as CNode; this.endOffset = o; } }
-  setEnd(n: CNode | Node, o: number) { if (!this.isV(n)) return this.realRange().setEnd(n as Node, o); this.endContainer = n as CNode; this.endOffset = o; }
-  setStartBefore(n: CNode | Node) { if (!this.isV(n)) return this.realRange().setStartBefore(n as Node); const c = n as CNode; this.setStart(c.parentNode!, c.parentNode!.childNodes.indexOf(c)); }
-  setStartAfter(n: CNode | Node) { if (!this.isV(n)) return this.realRange().setStartAfter(n as Node); const c = n as CNode; this.setStart(c.parentNode!, c.parentNode!.childNodes.indexOf(c) + 1); }
-  setEndBefore(n: CNode | Node) { if (!this.isV(n)) return this.realRange().setEndBefore(n as Node); const c = n as CNode; this.setEnd(c.parentNode!, c.parentNode!.childNodes.indexOf(c)); }
-  setEndAfter(n: CNode | Node) { if (!this.isV(n)) return this.realRange().setEndAfter(n as Node); const c = n as CNode; this.setEnd(c.parentNode!, c.parentNode!.childNodes.indexOf(c) + 1); }
-  selectNode(n: CNode | Node) { if (!this.isV(n)) return this.realRange().selectNode(n as Node); this.setStartBefore(n); this.setEndAfter(n); }
-  selectNodeContents(n: CNode | Node) { if (!this.isV(n)) return this.realRange().selectNodeContents(n as Node); const c = n as CNode; this.startContainer = c; this.startOffset = 0; this.endContainer = c; this.endOffset = c.nodeType === TEXT_NODE ? (c as CText).data.length : c.childNodes.length; }
+  setStart(n: CNode | Node, o: number) { n = drawnFor(n); if (!this.isV(n)) return this.realRange().setStart(n as Node, o); this.startContainer = n as CNode; this.startOffset = o; if (!this.endContainer) { this.endContainer = n as CNode; this.endOffset = o; } }
+  setEnd(n: CNode | Node, o: number) { n = drawnFor(n); if (!this.isV(n)) return this.realRange().setEnd(n as Node, o); this.endContainer = n as CNode; this.endOffset = o; }
+  setStartBefore(n: CNode | Node) { n = drawnFor(n); if (!this.isV(n)) return this.realRange().setStartBefore(n as Node); const c = n as CNode; this.setStart(c.parentNode!, c.parentNode!.childNodes.indexOf(c)); }
+  setStartAfter(n: CNode | Node) { n = drawnFor(n); if (!this.isV(n)) return this.realRange().setStartAfter(n as Node); const c = n as CNode; this.setStart(c.parentNode!, c.parentNode!.childNodes.indexOf(c) + 1); }
+  setEndBefore(n: CNode | Node) { n = drawnFor(n); if (!this.isV(n)) return this.realRange().setEndBefore(n as Node); const c = n as CNode; this.setEnd(c.parentNode!, c.parentNode!.childNodes.indexOf(c)); }
+  setEndAfter(n: CNode | Node) { n = drawnFor(n); if (!this.isV(n)) return this.realRange().setEndAfter(n as Node); const c = n as CNode; this.setEnd(c.parentNode!, c.parentNode!.childNodes.indexOf(c) + 1); }
+  selectNode(n: CNode | Node) { n = drawnFor(n); if (!this.isV(n)) return this.realRange().selectNode(n as Node); this.setStartBefore(n); this.setEndAfter(n); }
+  selectNodeContents(n: CNode | Node) { n = drawnFor(n); if (!this.isV(n)) return this.realRange().selectNodeContents(n as Node); const c = n as CNode; this.startContainer = c; this.startOffset = 0; this.endContainer = c; this.endOffset = c.nodeType === TEXT_NODE ? (c as CText).data.length : c.childNodes.length; }
   collapse(toStart = false) { if (this.real) return this.real.collapse(toStart); if (toStart) { this.endContainer = this.startContainer; this.endOffset = this.startOffset; } else { this.startContainer = this.endContainer; this.startOffset = this.endOffset; } }
   cloneRange() { if (this.real) return this.real.cloneRange(); const r = new VRange(); Object.assign(r, { startContainer: this.startContainer, startOffset: this.startOffset, endContainer: this.endContainer, endOffset: this.endOffset }); return r; }
   detach() {}
@@ -243,13 +245,16 @@ export class VRange {
     const sc = this.startContainer, ec = this.endContainer;
     if (!sc || sc !== ec || sc.nodeType !== TEXT_NODE) throw new DOMException('The Range has partially selected a non-Text node.', 'InvalidStateError');
     const t = sc as CText;
-    const w = wrapper instanceof CNode ? wrapper as CElement : (null as unknown as CElement);
-    if (!w) throw new TypeError('wrapper must be a virtual element');
     const mid = t.splitText(this.startOffset);
     mid.splitText(this.endOffset - this.startOffset);
-    mid.parentNode!.insertBefore(w, mid);
-    w.appendChild(mid);
-    this.selectNode(w);
+    if (wrapper instanceof CNode) { mid.parentNode!.insertBefore(wrapper, mid); wrapper.appendChild(mid); }
+    else {
+      // (an element made with document.createElement: what is drawn follows its content)
+      wrapper.replaceChildren(mid.data);
+      mid.parentNode!.insertBefore(wrapper as unknown as CNode, mid);
+      mid.remove();
+    }
+    this.selectNode(wrapper as unknown as CNode);
   }
   deleteContents() {
     if (this.real) return this.real.deleteContents();

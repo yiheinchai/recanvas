@@ -323,6 +323,8 @@ export class Input {
     for (const t of ['compositionstart', 'compositionupdate', 'compositionend']) on(t, e => this.onComposition(e as CompositionEvent));
     for (const t of ['paste', 'copy', 'cut']) on(t, e => this.onClipboard(e as ClipboardEvent));
     nativeAdd(document, 'selectionchange', () => this.syncSelectionFromProxy());
+    // (a value or caret set by the page, which may be long after the key: the next key is typed into the real field)
+    editHooks.selectionChanged = el => { if (el === this.proxyFor) this.syncProxyFromEl(); };
     // WebKit turns a tap into mouse events and a click only over an element that listens for them itself (as iOS
     // Safari does); the handlers above sit on the window, so the surface gets an empty listener of its own
     const listen = () => nativeAdd(this.eng.surface, 'click', () => {}, { passive: true });
@@ -1190,6 +1192,7 @@ export class Input {
   syncSelectionFromProxy() {
     const el = this.proxyFor; if (!el || realActive() !== this.proxy) return;
     const p = this.proxy;
+    if (p.value !== el.value) return; // (its caret is one in another text)
     if (el.selectionStart_ !== p.selectionStart || el.selectionEnd_ !== p.selectionEnd) {
       el.selectionStart_ = p.selectionStart; el.selectionEnd_ = p.selectionEnd; el.selectionDirection_ = p.selectionDirection as 'forward';
       this.eng.caretOn = true;

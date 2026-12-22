@@ -16706,6 +16706,7 @@ var CElement = class _CElement extends CNode2 {
     this.selectionStart_ = this.selectionEnd_ = v.length;
     host?.invalidateLayout(this);
     host?.invalidateForm(this);
+    editHooks.selectionChanged?.(this);
   }
   get defaultValue() {
     return this.localName === "textarea" ? this.textContent : this.getAttribute("value") ?? "";
@@ -16789,15 +16790,13 @@ var CElement = class _CElement extends CNode2 {
     return this.selectionStart_;
   }
   set selectionStart(v) {
-    this.selectionStart_ = v;
-    this.paintChanged();
+    this.setSelectionRange(v, Math.max(v, this.selectionEnd_), this.selectionDirection_);
   }
   get selectionEnd() {
     return this.selectionEnd_;
   }
   set selectionEnd(v) {
-    this.selectionEnd_ = v;
-    this.paintChanged();
+    this.setSelectionRange(Math.min(this.selectionStart_, v), v, this.selectionDirection_);
   }
   paintChanged() {
     if (host?.damageElement) host.damageElement(this);
@@ -36100,17 +36099,24 @@ var Engine = class _Engine {
     const owner = this.ifcOwner(tb);
     if (!owner?.lines) return [];
     const out = [];
+    const rect = (f, pre, w) => {
+      const m = metrics(f.font), r = this.clientRectOf(owner, owner.ax + f.x + pre, owner.ay + f.baseline - m.ascent, w, m.ascent + m.descent, false);
+      out.push(new DOMRect(r.x, r.y, r.width, r.height));
+    };
+    let first = null, before = null;
     for (const l of owner.lines) for (const f of l.frags) {
       if (f.box !== tb) continue;
+      first ??= f;
+      if (f.end <= start2) before = f;
       const a = Math.max(start2, f.start), e = Math.min(end, f.end);
       if (e <= a && !(start2 === end && start2 >= f.start && start2 <= f.end)) continue;
       const { letterSpacing: ls, wordSpacing: ws } = tb.style;
       const pre = measure(f.font, f.text.slice(f.start, a), ls, ws);
       const w = measure(f.font, f.text.slice(a, e), ls, ws);
-      const m = metrics(f.font);
-      const r = this.clientRectOf(owner, owner.ax + f.x + pre, owner.ay + f.baseline - m.ascent, w, m.ascent + m.descent, false);
-      out.push(new DOMRect(r.x, r.y, r.width, r.height));
+      rect(f, pre, w);
     }
+    const near = before ?? first;
+    if (!out.length && near) rect(near, near === before ? measure(near.font, near.text.slice(near.start, near.end), tb.style.letterSpacing, tb.style.wordSpacing) : 0, 0);
     return out;
   }
   scrollOf(el) {
@@ -37776,6 +37782,9 @@ var Input = class {
     for (const t of ["compositionstart", "compositionupdate", "compositionend"]) on2(t, (e) => this.onComposition(e));
     for (const t of ["paste", "copy", "cut"]) on2(t, (e) => this.onClipboard(e));
     nativeAdd3(document, "selectionchange", () => this.syncSelectionFromProxy());
+    editHooks.selectionChanged = (el) => {
+      if (el === this.proxyFor) this.syncProxyFromEl();
+    };
     const listen = () => nativeAdd3(this.eng.surface, "click", () => {
     }, { passive: true });
     listen();
@@ -38932,6 +38941,7 @@ var Input = class {
     const el = this.proxyFor;
     if (!el || realActive() !== this.proxy) return;
     const p = this.proxy;
+    if (p.value !== el.value) return;
     if (el.selectionStart_ !== p.selectionStart || el.selectionEnd_ !== p.selectionEnd) {
       el.selectionStart_ = p.selectionStart;
       el.selectionEnd_ = p.selectionEnd;
@@ -40151,6 +40161,7 @@ var VTreeWalker = class {
     return s;
   }
 };
+var drawnFor = (n) => n instanceof CNode2 ? n : twinOf(n) ?? n;
 var VRange = class _VRange {
   startContainer = null;
   startOffset = 0;
@@ -40174,6 +40185,7 @@ var VRange = class _VRange {
     return null;
   }
   setStart(n, o) {
+    n = drawnFor(n);
     if (!this.isV(n)) return this.realRange().setStart(n, o);
     this.startContainer = n;
     this.startOffset = o;
@@ -40183,36 +40195,43 @@ var VRange = class _VRange {
     }
   }
   setEnd(n, o) {
+    n = drawnFor(n);
     if (!this.isV(n)) return this.realRange().setEnd(n, o);
     this.endContainer = n;
     this.endOffset = o;
   }
   setStartBefore(n) {
+    n = drawnFor(n);
     if (!this.isV(n)) return this.realRange().setStartBefore(n);
     const c = n;
     this.setStart(c.parentNode, c.parentNode.childNodes.indexOf(c));
   }
   setStartAfter(n) {
+    n = drawnFor(n);
     if (!this.isV(n)) return this.realRange().setStartAfter(n);
     const c = n;
     this.setStart(c.parentNode, c.parentNode.childNodes.indexOf(c) + 1);
   }
   setEndBefore(n) {
+    n = drawnFor(n);
     if (!this.isV(n)) return this.realRange().setEndBefore(n);
     const c = n;
     this.setEnd(c.parentNode, c.parentNode.childNodes.indexOf(c));
   }
   setEndAfter(n) {
+    n = drawnFor(n);
     if (!this.isV(n)) return this.realRange().setEndAfter(n);
     const c = n;
     this.setEnd(c.parentNode, c.parentNode.childNodes.indexOf(c) + 1);
   }
   selectNode(n) {
+    n = drawnFor(n);
     if (!this.isV(n)) return this.realRange().selectNode(n);
     this.setStartBefore(n);
     this.setEndAfter(n);
   }
   selectNodeContents(n) {
+    n = drawnFor(n);
     if (!this.isV(n)) return this.realRange().selectNodeContents(n);
     const c = n;
     this.startContainer = c;
@@ -40286,13 +40305,17 @@ var VRange = class _VRange {
     const sc = this.startContainer, ec = this.endContainer;
     if (!sc || sc !== ec || sc.nodeType !== TEXT_NODE) throw new DOMException("The Range has partially selected a non-Text node.", "InvalidStateError");
     const t = sc;
-    const w = wrapper instanceof CNode2 ? wrapper : null;
-    if (!w) throw new TypeError("wrapper must be a virtual element");
     const mid = t.splitText(this.startOffset);
     mid.splitText(this.endOffset - this.startOffset);
-    mid.parentNode.insertBefore(w, mid);
-    w.appendChild(mid);
-    this.selectNode(w);
+    if (wrapper instanceof CNode2) {
+      mid.parentNode.insertBefore(wrapper, mid);
+      wrapper.appendChild(mid);
+    } else {
+      wrapper.replaceChildren(mid.data);
+      mid.parentNode.insertBefore(wrapper, mid);
+      mid.remove();
+    }
+    this.selectNode(wrapper);
   }
   deleteContents() {
     if (this.real) return this.real.deleteContents();
