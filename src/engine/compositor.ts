@@ -135,6 +135,8 @@ export interface AnimLayer {
   y0: number; y1: number;
 }
 
+/** The opacity of canvases that wait for their pictures (shown, or the browser would not draw them; `prime` has its own). */
+const HELD = '0.002';
 /** Band height of the overlay canvases, CSS px. */
 const BAND = 256;
 interface Band { c: HTMLCanvasElement; bmr: ImageBitmapRenderingContext | null; ctx2d: CanvasRenderingContext2D | null; scratch: OffscreenCanvas | null; id: number }
@@ -212,7 +214,8 @@ class OverlaySeg {
       for (let k = 0; k < this.bands.length; k++) {
         const b = this.bands[k], y0 = k * H, y1 = Math.min(this.back.height, y0 + H);
         const used = this.ink.some(r => r[1] < y1 && r[1] + r[3] > y0 && r[2] > 0 && r[3] > 0), was = b.c.style.display !== 'none' && b.c.style.opacity === '';
-        if (!used) { if (was) b.c.style.display = 'none'; continue; }
+        // (one still held back until its picture is there goes too, see `swap`: it would come up with old content)
+        if (!used) { if (was || b.c.style.opacity === HELD) b.c.style.display = 'none'; continue; }
         b.c.style.opacity = '';
         if (!was) { b.c.style.display = 'block'; this.fresh.push(b.c); if (this.rows && (this.rows[0] > y0 || this.rows[1] < y1)) ok = false; }
         const from = this.rows ? Math.max(0, this.rows[0] - y0) : 0, to = this.rows ? Math.min(y1 - y0, this.rows[1] - y0) : y1 - y0;
@@ -542,7 +545,7 @@ export class Compositor {
     this.newBackdrops = [];
     for (const s of this.segs) { list.push(...s.fresh); s.fresh = []; }
     if (!this.rc?.direct || !this.leaving || !list.length) return;
-    for (const e of list) { if (this.backdrops.includes(e as HTMLDivElement)) e.style.visibility = 'hidden'; else e.style.opacity = '0.001'; this.held.add(e); }
+    for (const e of list) { if (this.backdrops.includes(e as HTMLDivElement)) e.style.visibility = 'hidden'; else e.style.opacity = HELD; this.held.add(e); }
     this.rc.settleFrames = 3;
     this.later(() => { for (const e of list) { this.held.delete(e); if (e.style.visibility) e.style.visibility = ''; else e.style.opacity = ''; } });
   }

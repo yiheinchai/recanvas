@@ -81,6 +81,17 @@ test('the page is shorter than the screen: what is fixed to the bottom reaches t
   expect(at(8, p.height - 2)).toEqual([0x7e, 0x2b, 0x4c]);
   await page.close();
 });
+test('the last margin of the page counts towards its height', async ({ browser }) => {
+  const heights: number[] = [];
+  for (const r of ['dom', 'canvas']) {
+    const page = await open(browser, r);
+    await page.evaluate(() => { document.body.style.height = 'auto'; document.body.style.minHeight = '100vh'; (document.querySelector('#root') as HTMLElement).style.height = 'auto'; const m = document.querySelector('main')!; m.style.minHeight = '0'; m.style.paddingBottom = '0'; (m.lastElementChild as HTMLElement).style.marginBottom = '90px'; });
+    await page.waitForTimeout(300);
+    heights.push(await page.evaluate(() => document.documentElement.scrollHeight));
+    await page.close();
+  }
+  expect(heights[1]).toBe(heights[0]);
+});
 test('safe area insets, also when they change', async ({ browser, browserName }) => {
   test.skip(browserName !== 'chromium', 'only Chromium can be given insets');
   const set = async (p: Page, top: number, bottom: number, left = 0) => {

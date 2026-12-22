@@ -56,5 +56,5 @@ export function installTestApi(eng: Engine, input: Input, reconciler: { flushSyn
 }
 
 function describe(el: CElement) {
-  return { tag: el.localName, id: el.id, cls: el.className, text: el.textContent.slice(0, 80) };
+  return { tag: el.localName, id: el.id, cls: el.getAttribute('class') ?? '', text: el.textContent.slice(0, 80) };
 }

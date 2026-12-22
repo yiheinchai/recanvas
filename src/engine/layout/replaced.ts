@@ -4,6 +4,7 @@ import { Box } from './box';
 import { type Space, resolveWidth, resolveHeight, clampW, clampH, bpW, bpH, lt, luCeil } from './layout';
 import { fontString, metrics, measure, lineHeightPx, textGen, halfLeading } from './text';
 import { viewRoot } from '../host';
+import { controlParts } from '../css/sheet';
 import type { CElement } from '../dom';
 import type { ComputedStyle } from '../css/computed';
 
@@ -32,8 +33,18 @@ function intrinsicSize(b: Box): { w: number | null; h: number | null; ratio: num
 }
 
 const sizes = new Map<string, { w: number; h: number }>();
+let parts: HTMLStyleElement | null = null, partCount = 0;
+/** Let the page's rules for the parts of controls apply in the view's shadow root too. */
+function shareParts() {
+  if (partCount === controlParts.size) return;
+  partCount = controlParts.size;
+  if (!parts) { parts = document.createElement('style'); viewRoot().prepend(parts); }
+  parts.textContent = [...controlParts].join('\n');
+  sizes.clear();
+}
 /** The content size the browser gives a form control: measured on a real one with the same font, once for each kind. */
 function measuredControl(el: CElement, s: ComputedStyle, font: string): { w: number; h: number } {
+  shareParts();
   const ln = el.localName, attrs: [string, string][] = [];
   const attr = (k: string) => { const v = el.getAttribute(k); if (v != null) attrs.push([k, v]); };
   let label = '';

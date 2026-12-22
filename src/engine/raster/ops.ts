@@ -70,7 +70,8 @@ export interface FrameMsg {
 export const SurfKind = { Hidden: 0, Kept: 1, Whole: 2 } as const;
 export type SurfKind = typeof SurfKind[keyof typeof SurfKind];
 /** Drawn: the frames up to `n`, with the new pictures of the page's canvases. */
-export interface AckMsg { t: 'ack'; n: number; at: number; bms: [number, ImageBitmap][] }
+/** Frames up to `n` are drawn; `failed`: something in them could not be, so its surface may not show what it should. */
+export interface AckMsg { t: 'ack'; n: number; at: number; bms: [number, ImageBitmap][]; failed: boolean }
 export type TextCheck = [string, string, number, number];
 /** A web font for the worker: its file, or the `src` of its rule. Null: it cannot have it. */
 export interface FaceMsg { t: 'face'; key: string; desc: FaceDesc; src: ArrayBuffer | string | null }

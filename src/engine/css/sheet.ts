@@ -47,6 +47,10 @@ class LazyRule implements Rule {
   }
 }
 
+/** The page's rules for the parts of the browser's own controls: a control measured for its size needs them. */
+export const controlParts = new Set<string>();
+const PARTS = /::-(webkit-(date|calendar|clear|inner-spin|outer-spin|search|file)|moz-(focus|file))[\w-]*/;
+
 class Collector {
   rules: Rule[] = [];
   keyframes = new Map<string, Keyframes>();
@@ -100,6 +104,7 @@ class Collector {
       let selText = r.selectorText;
       if (this.scope && /^:where\(/.test(parentSel ?? '') && !selText.includes('&')) selText = inScope(selText, this.scope);
       else if (parentSel != null) selText = resolveNested(selText, parentSel);
+      if (PARTS.test(selText) && !media.length) for (const one of selText.split(/,(?![^(]*\))/)) if (PARTS.test(one)) controlParts.add(`${one.trim()}{${r.style.cssText}}`);
       {
         const list = parseSelectorList(selText);
         if (list) {

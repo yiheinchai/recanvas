@@ -5,6 +5,9 @@
 // hundreds of milliseconds to appear, or seconds while some of those canvases are hidden).
 
 import { SurfKind, faceKey, sameWidth, type AckMsg, type DiffersMsg, type FaceMsg, type FrameMsg, type Job } from './ops';
+
+/** How long an answer may take before the page draws by itself, ms (fonts may take the worker a few seconds). */
+const PATIENCE = 8000;
 import { faceData, loadedFaces, readFonts } from './fonts';
 import { measure, measureNow } from '../layout/text';
 import workerSource from 'inline-worker:./raster.worker.ts';
@@ -32,6 +35,7 @@ export class RasterClient implements ImageSink {
 
   private constructor(w: Worker) {
     this.worker = w;
+    w.onerror = w.onmessageerror = () => this.onUnlike?.();
     w.onmessage = (e: MessageEvent<AckMsg | DiffersMsg>) => {
       if (e.data.t === 'differs') { this.differs(e.data); return; }
       if (e.data.t !== 'ack') return;
@@ -40,6 +44,8 @@ export class RasterClient implements ImageSink {
         if (v) v.transferFromImageBitmap(bm); else bm.close();
       }
       this.acked = Math.max(this.acked, e.data.n);
+      this.watch(true);
+      if (e.data.failed) this.fail();
       this.drawnAt = e.data.at - performance.timeOrigin;
       // (a canvas the worker drew into itself is on screen a frame or so after it was drawn)
       if (!this.direct || document.hidden) this.runShown();
@@ -74,7 +80,7 @@ export class RasterClient implements ImageSink {
     return c;
   }
 
-  dispose() { setImageSink(null); this.worker.terminate(); this.runShown(Infinity); for (const [, f] of this.waiters.splice(0)) f(); }
+  dispose() { this.gone = true; clearTimeout(this.watchdog); setImageSink(null); this.worker.terminate(); this.runShown(Infinity); for (const [, f] of this.waiters.splice(0)) f(); }
 
   /** A surface the worker draws: shown in `canvas` (`kept`: partly repainted, else always drawn whole), or only
    * worker-side when null. False when the canvas cannot show bitmaps. */
@@ -134,11 +140,34 @@ export class RasterClient implements ImageSink {
     this.facesDirty = true;
     (this.msg.checks ??= []).push([font, t, ls, measure(font, t, ls)]);
   }
-  /** Text comes out different in the worker, whatever was tried: the page has to draw it. */
+  /** Something was not drawn: everything is asked for again, and if that keeps failing the page draws it. */
+  private failures = 0;
+  private fail() { if (++this.failures > 3) this.onUnlike?.(); else this.onFailed?.(); }
+  onFailed: (() => void) | null = null;
+  /** A worker that does not answer (ended by the browser, or stuck) leaves the screen as it was: do not wait forever. */
+  private watchdog = 0;
+  private watch(again = false) {
+    if (again) { clearTimeout(this.watchdog); this.watchdog = 0; }
+    if (this.watchdog || this.acked >= this.posted || this.gone) return;
+    const n = this.acked;
+    this.watchdog = setTimeout(() => {
+      // (this thread may have been busy, with the answer waiting behind this timer)
+      this.watchdog = setTimeout(() => {
+        this.watchdog = 0;
+        if (this.acked > n || document.hidden) this.watch(); else if (this.acked < this.posted) this.onUnlike?.();
+      }, 500) as unknown as number;
+    }, PATIENCE) as unknown as number;
+  }
+  private gone = false;
+  /** Text comes out different in the worker, whatever was tried (or it cannot draw at all): the page has to draw. */
   onUnlike: (() => void) | null = null;
   /** The page's text was measured before its font was there. */
   onStale: (() => void) | null = null;
-  private differs({ check: [font, t, ls], width }: DiffersMsg) {
+  /** The last text that differed, and its width in the worker (for tests). */
+  unlike: DiffersMsg | null = null;
+  private differs(m: DiffersMsg) {
+    const { check: [font, t, ls], width } = m;
+    this.unlike = m;
     if (sameWidth(measureNow(font, t, ls), width)) { this.onStale?.(); this.worker.postMessage({ t: 'go' }); }
     else this.onUnlike?.();
   }
@@ -188,7 +217,8 @@ export class RasterClient implements ImageSink {
     }
     if (this.freed.length) m.free = this.freed.splice(0);
     m.n = ++this.posted;
-    try { this.worker.postMessage(m, this.transfer); } catch (e) { console.error('raster', e); this.acked = this.posted; this.runShown(); this.waiters = this.waiters.filter(([, f]) => { f(); return false; }); }
+    try { this.worker.postMessage(m, this.transfer); } catch (e) { console.error('raster', e); this.acked = this.posted; this.runShown(); this.waiters = this.waiters.filter(([, f]) => { f(); return false; }); queueMicrotask(() => this.onUnlike?.()); }
+    this.watch();
     this.msg = { t: 'frame', n: 0, jobs: [] };
     this.transfer = [];
     nextRecFrame();

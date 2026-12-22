@@ -3,7 +3,7 @@
 // pictures back for the page's canvases to show, so turning paint into pixels never blocks the main thread — as a
 // browser rasterises the DOM's display lists on its raster threads.
 
-import { METHODS, OP, PROPS, ROWS, SET, SurfKind, sameWidth, unq, type AckMsg, type DiffersMsg, type FaceMsg, type FrameMsg, type TextCheck, type GradArg, type LayerArg, type RefArg } from './ops';
+import { METHODS, OP, PROPS, ROWS, SET, SurfKind, sameWidth, unq, type AckMsg, type DiffersMsg, type FaceMsg, type FrameMsg, type TextCheck, type GradArg, type LayerArg, type RefArg, type Job } from './ops';
 
 import { installFilter } from './filter';
 
@@ -112,6 +112,8 @@ function source(s: unknown, layers: Layers): CanvasImageSource | null {
   const c = new OffscreenCanvas(Math.max(1, o.w), Math.max(1, o.h));
   layers.set(o.L, c);
   drawnLayers.set(o, c);
+  // (canvases drawn into for the first time come in a second go, and may use it)
+  later.set(o.L, o);
   const x = c.getContext('2d', { ...o.o, willReadFrequently: CPU }) as Ctx | null;
   if (x) replay(o.ops, x, layers);
   return c;
@@ -146,7 +148,9 @@ function replayPart(ops: unknown[], x: Ctx, layers: Layers, part: [number, numbe
   replay(ops, x, layers, part[0], part);
   x.restore();
 }
-function replay(ops: unknown[], x: Ctx, layers: Layers, dy = 0, part?: [number, number, number]) {
+/** Returns how many saved states are left open (a group read while it is still being painted: a backdrop inside it). */
+function replay(ops: unknown[], x: Ctx, layers: Layers, dy = 0, part?: [number, number, number]): number {
+  let open = 0;
   // (device coordinates: whether the transform is the identity, for skipping layers outside the part)
   let ident = false;
   const stack: boolean[] = [];
@@ -178,8 +182,8 @@ function replay(ops: unknown[], x: Ctx, layers: Layers, dy = 0, part?: [number, 
     // (the common ones called as they are: collecting their arguments took longer than drawing)
     const N = ops as number[];
     switch (code) {
-      case OP.save: x.save(); continue;
-      case OP.restore: x.restore(); continue;
+      case OP.save: x.save(); open++; continue;
+      case OP.restore: if (open) { x.restore(); open--; } continue;
       case OP.translate: x.translate(N[a0], N[a0 + 1]); continue;
       case OP.beginPath: x.beginPath(); continue;
       case OP.closePath: x.closePath(); continue;
@@ -201,7 +205,8 @@ function replay(ops: unknown[], x: Ctx, layers: Layers, dy = 0, part?: [number, 
       if (typeof o === 'object' && o.L !== undefined && !o.keep) {
         const l = takeLayer(Math.max(1, o.w), Math.max(1, o.h));
         later.set(o.L, o);
-        replay(o.ops, l.x, layers);
+        // (a canvas goes back to the pool in its first state: a clip left on it would show in the next layers)
+        for (let open = replay(o.ops, l.x, layers); open; open--) l.x.restore();
         const r = (n === 9 ? args.slice(1) : n === 5 ? [0, 0, o.w, o.h, ...args.slice(1)] : [0, 0, o.w, o.h, args[1], args[2], o.w, o.h]) as [number, number, number, number, number, number, number, number];
         try {
           if (n === 3 && x.filter === 'none' && !x.shadowBlur && Number.isInteger(r[4]) && Number.isInteger(r[5])) {
@@ -220,6 +225,7 @@ function replay(ops: unknown[], x: Ctx, layers: Layers, dy = 0, part?: [number, 
     }
     try { X[m](...args); } catch { /* as on the main thread, a bad argument draws nothing */ }
   }
+  return open;
 }
 
 function surface(id: number) { return surfaces.get(id); }
@@ -237,9 +243,23 @@ function draw(m: FrameMsg, skip: Map<number, number> | null, at: number, more = 
   for (const [id, , o] of m.imgs ?? []) if (o) once.add(id);
   const layers: Layers = new Map();
   for (const j of m.jobs) {
+    // (what goes wrong with one surface must not keep the others from being drawn)
+    try { drawJob(j, layers, skip, at); } catch (err) { if (!failed) console.error('raster worker', err); failed = true; }
+  }
+  if (more) return;
+  for (const id of once) { images.get(id)?.close(); images.delete(id); }
+  once.clear();
+  later.clear();
+  if (m.free?.length) for (const s of surfaces.values()) refill(s);
+  for (const id of m.free ?? []) { images.get(id)?.close(); images.delete(id); }
+}
+/** Something could not be drawn since the last answer. */
+let failed = false;
+function drawJob(j: Job, layers: Layers, skip: Map<number, number> | null, at: number) {
     const s = surface(j.id);
-    if (!s) continue;
-    if (j.drop) { surfaces.delete(j.id); drawn.delete(j.id); s.c.width = 0; s.c.height = 0; continue; }
+    if (!s) { if (!j.drop && j.ops?.length) failed = true; return; }
+    if ((s.x as unknown as { isContextLost?(): boolean }).isContextLost?.()) failed = true;
+    if (j.drop) { surfaces.delete(j.id); drawn.delete(j.id); s.c.width = 0; s.c.height = 0; return; }
     if (j.clear !== undefined && !(skip && (skip.get(j.id) ?? -1) > at)) {
       const x = s.x;
       x.save(); x.setTransform(1, 0, 0, 1, 0, 0);
@@ -250,7 +270,7 @@ function draw(m: FrameMsg, skip: Map<number, number> | null, at: number, more = 
     }
     if (j.size) { s.redo = null; s.blank = false; }
     if (j.size && (s.c.width !== j.size[0] || s.c.height !== j.size[1])) { s.c.width = j.size[0]; s.c.height = j.size[1]; }
-    if (skip && (skip.get(j.id) ?? -1) > at) continue;
+    if (skip && (skip.get(j.id) ?? -1) > at) return;
     if (j.ops && j.ops.length) {
       s.n++;
       layers.set(j.id, s.c);
@@ -271,13 +291,6 @@ function draw(m: FrameMsg, skip: Map<number, number> | null, at: number, more = 
       bx.restore();
       if (b.k !== SurfKind.Hidden) drawn.add(bid);
     }
-  }
-  if (more) return;
-  for (const id of once) { images.get(id)?.close(); images.delete(id); }
-  once.clear();
-  later.clear();
-  if (m.free?.length) for (const s of surfaces.values()) refill(s);
-  for (const id of m.free ?? []) { images.get(id)?.close(); images.delete(id); }
 }
 
 /** Draw a surface whose picture was sent again, so that parts of it can be repainted. */
@@ -375,10 +388,11 @@ async function pump() {
             await nextTask();
             draw({ ...m, jobs: cold, surf: undefined, imgs: undefined }, skip, i);
           } else draw(m, skip, i);
-        } catch (err) { console.error('raster worker', err); }
+        } catch (err) { console.error('raster worker', err); failed = true; }
       }
       const bms = pictures();
-      scope.postMessage({ t: 'ack', n: batch[batch.length - 1].n, at: performance.timeOrigin + performance.now(), bms } satisfies AckMsg, bms.map(b => b[1]));
+      scope.postMessage({ t: 'ack', n: batch[batch.length - 1].n, at: performance.timeOrigin + performance.now(), bms, failed } satisfies AckMsg, bms.map(b => b[1]));
+      failed = false;
     }
   } finally { pumping = false; }
 }

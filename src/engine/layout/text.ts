@@ -43,12 +43,13 @@ function digitWidth(font: string): number {
   const plain = font.slice(0, -TABULAR.length);
   const e = document.createElement('span');
   e.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${plain.replace(/[\d.]+px/, '1000px')};font-variant-numeric:tabular-nums`;
-  e.textContent = '0';
   viewRoot().append(e);
-  w = e.getBoundingClientRect().width * sizeOf(font) / 1000;
+  const wide = (t: string) => { e.textContent = t; return e.getBoundingClientRect().width * sizeOf(font) / 1000; };
+  w = wide('0');
+  // (a font without tabular figures leaves its digits as they are)
+  let same = Math.abs(wide('1') - w) >= 0.02;
   e.remove();
-  let same = true;
-  for (let d = 0; d < 10 && same; d++) same = Math.abs(measure(plain, String(d)) - w) < 0.02;
+  if (!same) { same = true; for (let d = 0; d < 10 && same; d++) same = Math.abs(measure(plain, String(d)) - w) < 0.02; }
   if (same) w = 0;
   digitWidths.set(font, w);
   return w;

@@ -236,6 +236,7 @@ export class Engine implements Host {
     const comp = this.comp = new Compositor(this, this.canvas, raster);
     if (raster) {
       raster.onUnlike = () => this.leaveWorker();
+      raster.onFailed = () => { this.comp.damageAll(); this.needPaint = true; this.schedule(); };
       raster.onStale = () => { clearTextCaches(); this.styles.clearMedia(); this.restyleAll(); this.invalidateLayout(); };
     }
     // (measuring and hit tests use a real context: with a raster worker the surfaces' contexts only record)

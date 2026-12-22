@@ -101,6 +101,7 @@ export function clampH(box: Box, h: number, cbH: number | null) {
 export function isBfcRoot(box: Box): boolean {
   const s = box.style;
   if (box.inner !== 'flow') return true; // flow-root, flex, grid, table, cell, replaced...
+  if (box.parent && !box.parent.parent) return true; // <html>
   if (s.overflowX !== 'visible' && s.overflowX !== 'clip') return true;
   if (s.overflowY !== 'visible' && s.overflowY !== 'clip') return true;
   if (s.float !== 'none' || box.isPositioned) return true;
@@ -395,7 +396,12 @@ function layoutFlowBox(box: Box, space: Space) {
   if (specH == null && s.aspectRatio != null && space.forcedH == null) {
     h = Math.max(h, lt((box.w - (s.boxSizing === 'border-box' ? 0 : bpW(box))) / s.aspectRatio) + (s.boxSizing === 'border-box' ? 0 : bpH(box)));
   }
-  if (space.forcedH == null) h = clampH(box, h, space.cbH);
+  if (space.forcedH == null) {
+    const own = h;
+    h = clampH(box, h, space.cbH);
+    // (the last child's margin ends inside a box that its min-height makes taller)
+    if (h > own + 0.01) box.marginStrutBottom = [0, 0];
+  }
   // line clamp
   if (s.lineClamp != null && box.lines && box.lines.length > s.lineClamp && specH == null) {
     const last = box.lines[s.lineClamp - 1];

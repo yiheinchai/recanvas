@@ -533,7 +533,12 @@ export class CElement extends CNode {
   set style(v: string | CSSStyleDeclaration) { if (typeof v === 'string') this.style.cssText = v; }
   get classList() { return (this._classList ||= new ClassList(this)) as unknown as DOMTokenList; }
   get dataset() { return (this._dataset ||= datasetProxy(this)); }
-  get className(): string { return this.getAttribute('class') ?? ''; }
+  get className(): string {
+    // (an SVG element's is an object, as `typeof el.className === 'string'` checks expect)
+    if (this.isSvg) { const el = this; return (this._svgClass ??= { get baseVal() { return el.getAttribute('class') ?? ''; }, set baseVal(v: string) { el.setAttribute('class', v); }, get animVal() { return el.getAttribute('class') ?? ''; } }) as unknown as string; }
+    return this.getAttribute('class') ?? '';
+  }
+  private _svgClass?: { baseVal: string; readonly animVal: string };
   set className(v: string) { this.setAttribute('class', v); }
   get id(): string { return this.getAttribute('id') ?? ''; }
   set id(v: string) { this.setAttribute('id', v); }
