@@ -50,3 +50,16 @@ test('several roots render and unmount on their own', async ({ page, log }) => {
   expect(await log()).toContain('second root unmounted');
   await expect(page.getByRole('heading', { name: 'First root' })).toBeVisible();
 });
+test('elements a library makes itself are put before one another', async ({ page, log }) => {
+  await log();
+  const got = await page.evaluate(() => {
+    const at = document.querySelector('h1, h2')!.parentElement!, made = (t: string) => { const e = document.createElement('p'); e.textContent = t; return e; };
+    const last = made('last'), first = made('first'), middle = made('middle');
+    at.appendChild(last); at.insertBefore(first, last); first.after(middle);
+    const tops = [first, middle, last].map(e => e.getBoundingClientRect().top);
+    const r = { sorted: tops[0] < tops[1] && tops[1] < tops[2], inside: at.contains(middle), order: !!(first.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING) };
+    at.removeChild(middle); last.remove(); first.remove();
+    return { ...r, gone: !at.contains(middle) && !document.body.contains(last) };
+  });
+  expect(got).toEqual({ sorted: true, inside: true, order: true, gone: true });
+});

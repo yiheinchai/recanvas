@@ -122,12 +122,14 @@ export class CNode {
   getRootNode(): CNode | Document { let n: CNode = this; while (n.parentNode && (n.parentNode as unknown) !== cdoc) n = n.parentNode; return n === cdoc.documentElement ? appDocument() : n; }
 
   contains(other: unknown): boolean {
-    let n = other as CNode | null;
-    if (!n || !(n instanceof CNode)) return false;
+    let n = inTree(other);
+    if (!n) return false;
     while (n) { if (n === this) return true; n = n.parentNode; }
     return false;
   }
   compareDocumentPosition(other: CNode): number {
+    const at = inTree(other); if (!at) return 1 | 32;
+    other = at;
     if (other === this) return 0;
     if (this.contains(other)) return 20; // CONTAINED_BY | FOLLOWING
     if (other.contains(this)) return 10; // CONTAINS | PRECEDING
@@ -143,6 +145,7 @@ export class CNode {
   appendChild<T extends CNode>(child: T): T { return this.insertBefore(child, null); }
   insertBefore<T extends CNode>(child: T, ref: CNode | null): T {
     if (!(child instanceof CNode)) child = adoptForeign(child) as unknown as T;
+    if (ref && !(ref instanceof CNode)) ref = inTree(ref);
     if (child.nodeType === DOCUMENT_FRAGMENT_NODE) {
       const kids = [...child.childNodes];
       for (const k of kids) this.insertBefore(k, ref);
@@ -270,7 +273,12 @@ export function composedPath(n: CNode): CNode[] {
 }
 
 /** Real DOM nodes handed to the virtual tree: text/fragments are converted; elements become foreign layers or copies. */
-export const foreignHooks: { element?: (el: Element) => CNode } = {};
+export const foreignHooks: { element?: (el: Element) => CNode; find?: (el: unknown) => CNode | null } = {};
+/** The node of this tree that `n` is, or stands for when it is an element of the browser's. */
+function inTree(n: unknown): CNode | null {
+  if (n instanceof CNode) return n;
+  return n ? foreignHooks.find?.(n) ?? null : null;
+}
 export function adoptForeign(n: unknown): CNode {
   const node = n as Node;
   if (node && node.nodeType === TEXT_NODE) return new CText((node as Text).data);

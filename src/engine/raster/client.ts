@@ -52,7 +52,7 @@ export class RasterClient implements ImageSink {
       else if (this.shown.some(([n]) => n <= this.acked)) { const n = this.acked; const go = (k: number) => requestAnimationFrame(() => (k > 1 ? go(k - 1) : this.runShown(n))); go(this.settleFrames); this.settleFrames = 1; }
       this.waiters = this.waiters.filter(([n, f]) => { if (n > this.acked) return true; f(); return false; });
     };
-    try { document.fonts.addEventListener('loadingdone', () => { this.facesDirty = true; this.seen.clear(); }); } catch { /* no font events */ }
+    try { document.fonts.addEventListener('loadingdone', () => this.fontsChanged()); } catch { /* no font events */ }
   }
 
   /** A worker that can raster with the page's fonts, or null (painting stays on the main thread). */
@@ -79,6 +79,9 @@ export class RasterClient implements ImageSink {
     setImageSink(c);
     return c;
   }
+
+  /** Web fonts have loaded: the worker needs them, and text is compared again. */
+  fontsChanged() { this.facesDirty = true; this.seen.clear(); }
 
   dispose() { this.gone = true; clearTimeout(this.watchdog); setImageSink(null); this.worker.terminate(); this.runShown(Infinity); for (const [, f] of this.waiters.splice(0)) f(); }
 

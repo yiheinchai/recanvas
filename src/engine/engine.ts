@@ -10,7 +10,7 @@ import { matchState, querySelectorAll as qsa, matchesList, parseSelectorList, is
 import { cellRestyled } from './layout/table';
 import { Box, buildBox, anonStyle, bumpBuild, bumpPass, touch, touchNext, passGen, type BuildCtx } from './layout/box';
 import { layoutBox, preLayoutBox, assignWithin, layoutAbsChildren, assignContainingBlocks, bumpGen, fixStaleInternals } from './layout/layout';
-import { fontsLoading, measure, onFontLoaded, clearTextCaches, metrics, fontString, lineHeightPx } from './layout/text';
+import { facesChanged, fontsLoading, measure, onFontLoaded, clearTextCaches, metrics, fontString, lineHeightPx } from './layout/text';
 import { deviceInk, layerInk, beginFrame, computeAbsolute, establishesSC, chainOf, transformMatrix, collect, collectAt, collectZ, stable, contentOps, type PaintEnv, type Op, type Layers, radii, wrapTextareaLines } from './paint/paint';
 import { bboxOf, hitSvg, matrixIn, outlineOf, rectIn } from './paint/svg';
 import type { RasterClient } from './raster/client';
@@ -210,7 +210,7 @@ export class Engine implements Host {
     selectorHooks.queryAll = (root, sel, first) => qsa(root, sel, first);
     imageHooks.load = el => this.loadImage(el);
     this.initCanvasHooks();
-    onFontLoaded(() => { clearTextCaches(); if (fontUnits.used) { this.styles.clearMedia(); this.restyleAll(); } this.invalidateLayout(); });
+    onFontLoaded(() => { clearTextCaches(); if (fontUnits.used) { this.styles.clearMedia(); this.restyleAll(); } this.comp.rc?.fontsChanged(); this.invalidateLayout(); });
     this.measureViewport();
     window.addEventListener('resize', () => this.resized());
     window.visualViewport?.addEventListener('resize', () => { this.measureViewport(); this.invalidateLayout(); });
@@ -246,9 +246,12 @@ export class Engine implements Host {
   }
   /** The main thread draws from now on: an image another site serves without CORS headers cannot be sent to the worker,
    * or the worker has not got the page's fonts. */
+  /** The text that made it so, if it was text (for tests). */
+  unlike: unknown = null;
   private leaveWorker() {
     const old = this.comp;
     if (!old.rc) return;
+    this.unlike = old.rc.unlike;
     for (const el of [...old.layers.keys()]) { old.dropLayer(el); this.anim.release(el); this.anim.rejudge(el); }
     const cursor = old.surface.style.cursor;
     this.setCompositor(null);
@@ -631,6 +634,7 @@ export class Engine implements Host {
   restyle() {
     if (this.sheetsDirty) {
       this.sheetsDirty = false;
+      if (facesChanged()) this.invalidateLayout();
       const ch = this.styles.reloadDocumentSheets();
       if (ch === true) this.markSubtree(cdoc.documentElement);
       else for (const el of this.styles.matching(cdoc.documentElement, ch)) { el.styleDirty = true; this.flagUp(el); }

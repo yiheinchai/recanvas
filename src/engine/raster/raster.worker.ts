@@ -43,11 +43,22 @@ async function addFace(m: FaceMsg) {
       const d = m.desc, f = new FontFace(unq(d.family), m.src, { style: d.style, weight: d.weight, stretch: d.stretch, unicodeRange: d.range, display: 'block' });
       scope.fonts.add(f);
       await f.load();
+      faceGen++; named.clear();
     } catch { /* text in it will not be as wide as the page measured: see verify */ }
   }
   got();
 }
 
+/** Browsers keep what a font string stood for when a worker first used it (Chromium for good, in every context), also
+ * when a face for it is added later: the string gets a family nobody has at its end, another one after each face. */
+let faceGen = 0;
+const named = new Map<string, string>();
+function fontNow(font: string): string {
+  if (!faceGen) return font;
+  let n = named.get(font);
+  if (n === undefined) { if (named.size > 2000) named.clear(); named.set(font, n = `${font}, "-faces-${faceGen}"`); }
+  return n;
+}
 let measuring: Ctx | null = null;
 let goOn: (() => void) | null = null;
 /** Draw text only in the fonts the page measured it in: whatever makes them differ (a font this worker could not get, a
@@ -55,7 +66,7 @@ let goOn: (() => void) | null = null;
 async function verify(checks: TextCheck[]) {
   const x = (measuring ??= new OffscreenCanvas(1, 1).getContext('2d')!);
   for (const c of checks) {
-    x.font = c[0]; x.fontKerning = 'normal'; x.letterSpacing = `${c[2]}px`;
+    x.font = fontNow(c[0]); x.fontKerning = 'normal'; x.letterSpacing = `${c[2]}px`;
     const width = x.measureText(c[1]).width;
     if (sameWidth(width, c[3])) continue;
     scope.postMessage({ t: 'differs', check: c, width } satisfies DiffersMsg);
@@ -92,6 +103,7 @@ function gradient(x: Ctx, g: GradArg): CanvasGradient {
 }
 
 type Layers = Map<number, OffscreenCanvas>;
+const FONT = PROPS.indexOf('font');
 /** Layers not drawn yet because the part being replayed does not show them. */
 const later = new Map<number, LayerArg>();
 const drawnLayers = new WeakMap<object, OffscreenCanvas>();
@@ -164,7 +176,8 @@ function replay(ops: unknown[], x: Ctx, layers: Layers, dy = 0, part?: [number, 
     }
     if (code === SET) {
       let v = ops[a0 + 1];
-      if (v && typeof v === 'object' && 'g' in (v as object)) v = gradient(x, v as GradArg);
+      if (ops[a0] === FONT) v = fontNow(v as string);
+      else if (v && typeof v === 'object' && 'g' in (v as object)) v = gradient(x, v as GradArg);
       (x as unknown as Record<string, unknown>)[PROPS[ops[a0] as number]] = v;
       continue;
     }

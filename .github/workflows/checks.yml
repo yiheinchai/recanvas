@@ -1,0 +1,61 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      # (dist is committed, so that installing from GitHub needs no build)
+      - name: dist is up to date
+        run: git diff --exit-code --stat -- dist && test -z "$(git status --porcelain -- dist)"
+      - run: npm run typecheck
+      - run: npm run test:unit
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # other fonts and another graphics stack than the limits were set with
+      RECANVAS_PIXEL_SLACK: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run build
+      - run: npm run build:pages
+      - run: npm run test:browser
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: test-results, path: test-results, retention-days: 7 }
+
+  compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run build
+      - run: npm run test:react
+      - run: npm run test:bundlers

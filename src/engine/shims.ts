@@ -356,6 +356,7 @@ export function installShims(eng: Engine) {
     });
   }
   foreignHooks.element = el => adopt(el);
+  foreignHooks.find = twinOf;
   // the setters and methods of form controls, called on a drawn one (form libraries set values this way, for React to see a change)
   for (const [C, keys] of [[HTMLInputElement, ['value', 'checked', 'files', 'indeterminate']], [HTMLTextAreaElement, ['value']], [HTMLSelectElement, ['value', 'selectedIndex']]] as const) {
     for (const k of keys) {

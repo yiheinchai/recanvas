@@ -2,7 +2,8 @@
 
 import type { ComputedStyle } from '../css/computed';
 import { isShared } from '../css/cascade';
-import { fontUnits } from '../css/values';
+import { fontUnits, splitComma } from '../css/values';
+import { unq } from '../raster/ops';
 import { viewRoot } from '../host';
 import { pixel } from '../viewport';
 
@@ -11,6 +12,17 @@ export const mctx = measureCanvas.getContext('2d')!;
 /** The measuring context's current font and spacing (null: not known). */
 let mFont: string | null = null, mLs: number | null = null, mWs: number | null = null;
 
+let faceCount = 0;
+/** Style sheets came or went: were font faces added or removed? What was measured, and which fonts were found, is stale then. */
+export function facesChanged(): boolean {
+  let n = 0;
+  try { n = document.fonts.size; } catch { /* no font set */ }
+  if (n === faceCount) return false;
+  faceCount = n;
+  loadedFonts.clear(); pendingLoads.clear(); mFont = null;
+  clearTextCaches();
+  return true;
+}
 let fontListener: (() => void) | null = null;
 export function onFontLoaded(fn: () => void) {
   fontListener = fn;
@@ -76,16 +88,57 @@ const loading = new Set<Promise<unknown>>();
 /** Resolves when the web fonts asked for so far have loaded (null: none is loading). */
 export function fontsLoading(): Promise<unknown> | null { return loading.size ? Promise.all(loading) : null; }
 
+const familySets = new Map<string, Set<string>>();
+/** The families a font string names, in lower case. */
+function familiesOf(font: string): Set<string> {
+  const list = plainFont(font).replace(/^.*?[\d.]+px\s*/, '');
+  let s = familySets.get(list);
+  if (!s) familySets.set(list, s = new Set(splitComma(list).map(f => unq(f).toLowerCase())));
+  return s;
+}
+/** Faces that may still load without a word: with font-display: swap (or once its block time is over) Safari calls a face
+ * failed as long as its file is on the way, and then loaded, without an event. */
+const watched = new Map<FontFace, number>();
+let watchTimer = 0;
+function watch(f: FontFace) {
+  if (watched.has(f)) return;
+  watched.set(f, performance.now());
+  if (!watchTimer) watchTimer = setTimeout(look, 50) as unknown as number;
+}
+function look() {
+  watchTimer = 0;
+  let come = false, wait = 0;
+  const now = performance.now();
+  for (const [f, since] of watched) {
+    if (since < 0) continue;
+    if (f.status === 'loaded') { watched.delete(f); come = true; } else if (now - since > 60_000) watched.set(f, -1);
+    else wait = Math.max(wait, Math.min(1000, 50 + (now - since) / 10));
+  }
+  if (come) { mFont = null; loadedFonts.clear(); clearTextCaches(); fontListener?.(); }
+  if (wait) watchTimer = setTimeout(look, wait) as unknown as number;
+}
 const loadedFonts = new Set<string>();
 function ensureLoaded(font: string) {
   // (whether a face is loaded does not depend on the size, and asking is slow)
   const face = font.replace(/[\d.]+px /, '16px ');
   if (pendingLoads.has(font) || loadedFonts.has(face)) return;
+  // (Safari's `check` says yes for a face with font-display: swap that has yet to load, and it sends no event when it
+  // has: the faces themselves tell)
   let ok = true;
-  try { ok = document.fonts.check(face); } catch { ok = true; }
+  const had = new Set<FontFace>();
+  try {
+    const families = familiesOf(font);
+    for (const f of document.fonts as unknown as Iterable<FontFace>) {
+      if (!families.has(unq(f.family).toLowerCase())) continue;
+      if (f.status === 'loaded') had.add(f); else if (f.status !== 'error') ok = false; else watch(f);
+    }
+    ok &&= document.fonts.check(face);
+  } catch { ok = true; }
   if (ok) { loadedFonts.add(face); return; }
   pendingLoads.add(font);
   const p: Promise<unknown> = document.fonts.load(font).then(faces => {
+    // (what is left to load are other blocks of characters)
+    if (faces.length && faces.every(f => had.has(f))) { pendingLoads.delete(font); loadedFonts.add(face); return; }
     if (faces.length) pendingLoads.delete(font);
     if (faces.length) {
       mFont = null;
@@ -95,7 +148,10 @@ function ensureLoaded(font: string) {
       for (const k of [...widthCache.keys()]) if (k.startsWith(font + '|')) widthCache.delete(k);
       fontListener?.();
     }
-  }).catch(() => { /* ignore */ }).finally(() => { loading.delete(p); });
+  }).catch(() => { /* ignore */ }).finally(() => {
+    loading.delete(p);
+    try { const fams = familiesOf(font); for (const f of document.fonts as unknown as Iterable<FontFace>) if (f.status !== 'loaded' && f.status !== 'unloaded' && fams.has(unq(f.family).toLowerCase())) watch(f); } catch { /* no font set */ }
+  });
   loading.add(p);
 }
 

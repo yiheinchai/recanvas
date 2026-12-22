@@ -49,6 +49,17 @@ test('a font service: the page hands the fonts to the worker', async ({ browser 
   await expectSame(dom, canvas);
   await dom.close(); await canvas.close();
 });
+test('a font that arrives after its text was drawn in another', async ({ browser }) => {
+  const slow = (p: Page) => p.context().route('https://fonts.example/*.woff2', async r => { await new Promise(f => setTimeout(f, 900)); await r.fulfill({ body: font, contentType: 'font/woff2', headers: { 'access-control-allow-origin': '*' } }); });
+  // (font-display: swap: the text shows in the fallback font until then)
+  const swap = (p: Page) => p.context().route('https://fonts.example/css*', r => r.fulfill({ body: css.replace('block', 'swap'), contentType: 'text/css', headers: { 'access-control-allow-origin': '*' } }));
+  const both = async (p: Page) => { await slow(p); await swap(p); };
+  const dom = await open(browser, 'dom', both), canvas = await open(browser, 'canvas', both);
+  for (const p of [dom, canvas]) await p.waitForTimeout(1500);
+  expect(await inWorker(canvas)).toBe(true);
+  await expectSame(dom, canvas);
+  await dom.close(); await canvas.close();
+});
 test('a font no worker can have: the page draws the text itself', async ({ browser }) => {
   const q = `&own=${encodeURIComponent('https://fonts.example/sample.woff2')}`;
   // (the style sheet has no such font this time)

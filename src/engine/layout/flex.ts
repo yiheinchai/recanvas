@@ -66,7 +66,7 @@ export function layoutFlex(box: Box, space: Space) {
   else {
     const sw = resolveWidth(box, s.width, space.cbW);
     if (sw != null) w = sw;
-    else if (space.shrink || box.outer === 'inline' || box.isPositioned || s.float !== 'none') {
+    else if (space.shrink || box.outer === 'inline' || box.isPositioned || s.float !== 'none' || box.el?.localName === 'button') {
       const avail = (space.availW ?? space.cbW) - box.ml - box.mr;
       w = Math.min(Math.max(minContent(box), avail), maxContent(box));
     } else w = space.cbW - box.ml - box.mr;

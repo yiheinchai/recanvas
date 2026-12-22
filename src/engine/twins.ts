@@ -170,7 +170,15 @@ function delegate(real: Element, v: CElement) {
   const def = (k: string, get: () => unknown) => Object.defineProperty(real, k, { configurable: true, get });
   for (const k of ['offsetWidth', 'offsetHeight', 'offsetTop', 'offsetLeft', 'offsetParent', 'clientWidth', 'clientHeight', 'clientTop', 'clientLeft', 'scrollWidth', 'scrollHeight'] as const) def(k, () => v[k]);
   Object.defineProperty(real, 'getBoundingClientRect', { configurable: true, value: () => v.getBoundingClientRect() });
-  if (adopted.has(real)) { def('parentNode', () => v.parentNode); def('parentElement', () => v.parentNode); def('isConnected', () => v.isConnected); Object.defineProperty(real, 'remove', { configurable: true, value: () => v.remove() }); }
+  if (adopted.has(real)) { def('parentNode', () => v.parentNode); def('parentElement', () => v.parentNode); def('isConnected', () => v.isConnected); Object.defineProperty(real, 'remove', { configurable: true, value: () => v.remove() });
+    // (its place is in the drawn tree, so what goes by that asks its twin)
+    const self = (n: CNode | null) => (n ? realOf(n) ?? n : null);
+    for (const k of ['nextSibling', 'previousSibling', 'nextElementSibling', 'previousElementSibling'] as const) def(k, () => self(v[k]));
+    const call = (k: string, f: (...a: never[]) => unknown) => Object.defineProperty(real, k, { configurable: true, value: f });
+    for (const k of ['before', 'after', 'replaceWith'] as const) call(k, (...a: (CNode | string)[]) => v[k](...a));
+    call('compareDocumentPosition', (n: CNode) => v.compareDocumentPosition(n));
+    call('closest', (sel: string) => self(v.closest(sel)));
+  }
 }
 
 /** Link the page's own elements. */

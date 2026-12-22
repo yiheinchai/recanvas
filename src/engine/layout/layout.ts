@@ -354,7 +354,8 @@ export function computeBlockWidth(box: Box, space: Space): number {
   const cbW = space.cbW;
   let w = resolveWidth(box, s.width, cbW);
   if (w == null) {
-    if (space.shrink || box.outer === 'inline' || s.float !== 'none') {
+    // (a button is as wide as its content even as a block)
+    if (space.shrink || box.outer === 'inline' || s.float !== 'none' || box.el?.localName === 'button') {
       const avail = (space.availW ?? cbW) - box.ml - box.mr;
       w = Math.min(Math.max(minContent(box), avail), maxContent(box));
     } else {
@@ -453,13 +454,21 @@ function topStrut(box: Box, cbW: number): Strut {
   return st;
 }
 
+/** Inline content that makes no line: nothing, white space, and inline boxes with only that and no edges of their own. */
+function noLine(k: Box): boolean {
+  if (k.isPositioned) return true;
+  if (k.inner === 'text') return /^[ \t\n\r]*$/.test(k.text) && k.style.whiteSpaceCollapse === 'collapse';
+  if (k.inner !== 'inline' || k.el?.localName === 'br') return false;
+  const s = k.style, zero = (v: unknown) => v === 0;
+  return zero(s.paddingLeft) && zero(s.paddingRight) && zero(s.marginLeft) && zero(s.marginRight) && (s.borderLeftStyle === 'none' || !s.borderLeftWidth) && (s.borderRightStyle === 'none' || !s.borderRightWidth) && k.children.every(noLine);
+}
 function isEmptyCollapsible(c: Box): boolean {
   if (c.inner !== 'flow' || isBfcRoot(c)) return false;
   const s = c.style;
   if (c.pt || c.pb || c.bt || c.bb) return false;
   if (s.height !== 'auto' && !(typeof s.height === 'number' && s.height === 0)) return false;
   if (s.minHeight !== 'auto' && !(typeof s.minHeight === 'number' && s.minHeight === 0)) return false;
-  if (c.inlineContent) return c.children.every(k => k.isPositioned || (k.inner === 'text' && /^[ \t\n\r]*$/.test(k.text) && k.style.whiteSpaceCollapse === 'collapse'));
+  if (c.inlineContent) return c.children.every(noLine);
   return c.children.every(k => k.isPositioned || k.style.float !== 'none' || isEmptyCollapsible(k));
 }
 
