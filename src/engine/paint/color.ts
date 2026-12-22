@@ -64,18 +64,21 @@ function parseColorUncached(s: string): RGBA | null {
   if (l === 'transparent') return [0, 0, 0, 0];
   if (l.startsWith('oklch(')) {
     const { comps, alpha } = fnArgs(l);
+    if (comps.length < 3) return null;
     const L = num(comps[0], 1), C = num(comps[1], 0.4), H = num(comps[2]);
     const [r, g, b] = oklabToSrgb(L, C * Math.cos((H * Math.PI) / 180), C * Math.sin((H * Math.PI) / 180));
     return [r, g, b, alpha == null ? 1 : num(alpha, 1)];
   }
   if (l.startsWith('oklab(')) {
     const { comps, alpha } = fnArgs(l);
+    if (comps.length < 3) return null;
     const [r, g, b] = oklabToSrgb(num(comps[0], 1), num(comps[1], 0.4), num(comps[2], 0.4));
     return [r, g, b, alpha == null ? 1 : num(alpha, 1)];
   }
   if (l.startsWith('color-mix(')) return parseColorMix(s);
   if (l.startsWith('rgb') && !/\(\s*from\s/.test(l)) {
     const { comps, alpha } = fnArgs(l);
+    if (comps.length < 3) return null;
     return [num(comps[0], 255) / 255, num(comps[1], 255) / 255, num(comps[2], 255) / 255, alpha == null ? 1 : num(alpha, 1)];
   }
   if (l.startsWith('#')) {

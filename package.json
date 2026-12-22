@@ -12,7 +12,10 @@
   "type": "module",
   "sideEffects": [
     "./dist/client.js",
-    "./dist/index.js"
+    "./dist/index.js",
+    "./dist/runtime.js",
+    "./dist/engine.js",
+    "./dist/engine.production.js"
   ],
   "files": [
     "dist",
@@ -44,7 +47,14 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "npm run typecheck && npm run test:unit && npm run test:browser"
+    "build:pages": "vite build -c examples/vite.config.ts && vite build -c test/vite.config.ts",
+    "examples": "vite -c examples/vite.config.ts",
+    "test:unit": "vitest run",
+    "test:browser": "playwright test",
+    "test:react": "node test/react-versions.mjs",
+    "test:bundlers": "node test/bundlers.mjs",
+    "test": "npm run typecheck && npm run build && npm run build:pages && npm run test:unit && npm run test:browser",
+    "perf": "node perf/run.mjs"
   },
   "peerDependencies": {
     "react": ">=19.0.0 <20",
@@ -73,6 +83,8 @@
     "scheduler": "^0.28.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
-    "vite": "^8.4.5"
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
+    "webpack": "^5.114.2"
   }
 }

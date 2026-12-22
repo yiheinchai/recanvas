@@ -2,6 +2,7 @@
 
 import Reconciler from 'react-reconciler';
 import { DefaultEventPriority, DiscreteEventPriority, ContinuousEventPriority, NoEventPriority } from 'react-reconciler/constants';
+import * as React from 'react';
 import { createContext, version } from 'react';
 import type { RootOptions } from 'react-dom/client';
 import { CElement, CNode, CText, cdoc, SVG_NS, HTML_NS, camelToKebab, getHost, ELEMENT_NODE } from './dom';
@@ -324,6 +325,13 @@ const hostConfig = {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const reconciler = Reconciler(hostConfig as any);
+
+// The reconciler belongs to React 19.3, whose transitions say which types they have. Those of 19.0 to 19.2 do not.
+{
+  const shared = (React as unknown as { __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { S: ((t: { types?: unknown }, r: unknown) => void) | null } }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const finish = shared?.S;
+  if (shared && finish) shared.S = (t, r) => { if (t.types === undefined) t.types = null; finish(t, r); };
+}
 
 export function withPriority<T>(p: number, fn: () => T): T {
   const prev = currentPriority;

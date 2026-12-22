@@ -55,6 +55,8 @@ function check(): string | null {
   } catch { return 'OffscreenCanvas'; }
   return null;
 }
+/** (Lines and boxes are only laid out from left to right.) */
+function rightToLeft() { return [document.documentElement, document.body].some(e => e && getComputedStyle(e).direction === 'rtl'); }
 /** Can this browser run the canvas renderer? */
 export function supportsCanvas(): boolean { return missingFeature() === null; }
 
@@ -73,7 +75,7 @@ export function chooseRenderer(): Renderer {
   } catch { /* storage may be blocked */ }
   if (!want) want = known(typeof options.renderer === 'function' ? options.renderer() : options.renderer) ?? 'auto';
   if (want === 'dom') return (decided = 'dom');
-  const lacks = missingFeature();
+  const lacks = missingFeature() ?? (rightToLeft() ? 'support for right-to-left pages' : null);
   if (lacks) fellBack(`missing ${lacks}`);
   return (decided = lacks ? 'dom' : 'canvas');
 }

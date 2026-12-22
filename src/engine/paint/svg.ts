@@ -175,7 +175,7 @@ export function shapePath(el: CElement, vw: number, vh: number): Path2D | null {
   return null;
 }
 
-interface Bounds { x: number; y: number; w: number; h: number }
+export interface Bounds { x: number; y: number; w: number; h: number }
 let ruler: Ctx | null = null;
 const measuring = () => (ruler ??= document.createElement('canvas').getContext('2d')! as unknown as Ctx);
 

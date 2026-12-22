@@ -19,7 +19,11 @@ let engine: Promise<EngineModule> | null = null;
 let domClient: Promise<typeof import('react-dom/client')> | null = null;
 /** Start loading a renderer. */
 const loadEngine = () => (engine ??= import('./engine-entry').then(m => m.load()));
-const loadDom = () => (domClient ??= import('react-dom/client').then(m => ('createRoot' in m ? m : (m as { default: typeof import('react-dom/client') }).default)));
+const loadDom = () => (domClient ??= import('react-dom/client').then(m => {
+  const c = 'createRoot' in m ? m : (m as { default: typeof import('react-dom/client') }).default;
+  if (c.createRoot === createRoot) throw new Error("recanvas: 'react-dom/client' is aliased to recanvas inside recanvas too, so there is no DOM renderer. Leave imports from recanvas itself out of the alias.");
+  return c;
+}));
 
 /** Load the renderer this page will use ahead of `createRoot` (optional). */
 export function preload(): void {
@@ -47,7 +51,8 @@ export function createRoot(container: Element | DocumentFragment, options?: Root
   const viaDom = () => dom(container, m => m.createRoot(container, options));
   if (chooseRenderer() === 'dom') return deferred(viaDom);
   return deferred(async () => {
-    const m = await loadEngine();
+    let m: EngineModule;
+    try { m = await loadEngine(); } catch (e) { fellBack(`the canvas renderer did not start: ${(e as Error)?.message ?? e}`); return viaDom(); }
     const no = m.refuses(container);
     if (no) { if (!m.running) { fellBack(no); return viaDom(); } console.warn(`recanvas: a root is rendered to the DOM (${no}).`); return loadDom().then(d => d.createRoot(container, options)); }
     holdListeners();

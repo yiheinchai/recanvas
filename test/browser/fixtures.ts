@@ -9,7 +9,7 @@ export interface Fixtures {
   /** Fails the test when the page logs an error. */
   quiet: void;
 }
-export const EXAMPLES = 'http://localhost:4180', FEATURES = 'http://localhost:4181';
+export const EXAMPLES = 'http://localhost:4180', FEATURES = process.env.RECANVAS_FEATURES_URL ?? 'http://localhost:4181';
 
 export const test = base.extend<Fixtures>({
   renderer: ['dom', { option: true }],

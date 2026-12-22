@@ -41,6 +41,7 @@ const shared = {
   },
 };
 
+const NOTICE = '/*! recanvas, MIT. Includes react-reconciler and scheduler, (c) Meta Platforms, Inc. and affiliates, MIT: see THIRD_PARTY_NOTICES.md */';
 const common = { bundle: true, format: 'esm', target: 'es2022', legalComments: 'none', charset: 'utf8', logLevel: 'warning', absWorkingDir: root };
 const out = (input, output, more) => build({ ...common, entryPoints: [input], outfile: path.join(dist, output), external: ['react-dom', 'react-dom/client'], ...more });
 await Promise.all([
@@ -49,7 +50,7 @@ await Promise.all([
   out('src/index.ts', 'index.js', { plugins: [reactForCjs, shared] }),
   // the engine holds React's reconciler, whose development build is large and slow: production pages do not get it
   ...['development', 'production'].map(mode => out('src/engine-entry.ts', mode === 'production' ? 'engine.production.js' : 'engine.js',
-    { plugins: [inlineWorker, reactForCjs, shared], define: { 'process.env.NODE_ENV': JSON.stringify(mode) }, minifySyntax: mode === 'production' })),
+    { plugins: [inlineWorker, reactForCjs, shared], define: { 'process.env.NODE_ENV': JSON.stringify(mode) }, minify: mode === 'production', banner: { js: NOTICE } })),
   ...['vite', 'playwright'].filter(f => existsSync(path.join(root, `src/${f}.ts`))).map(f => build({ ...common, platform: 'node', packages: 'external', entryPoints: [`src/${f}.ts`], outfile: path.join(dist, `${f}.js`), loader: { '.js': 'text' } })),
 ]);
 const client = path.join(dist, 'client.js');
@@ -62,7 +63,7 @@ for (const f of readdirSync(dist)) {
 if (!process.argv.includes('--no-types')) execFileSync(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.build.json'], { cwd: root, stdio: 'inherit' });
 
 // declarations of what the entry points export; the rest is internal
-for (const f of ['engine', 'engine-entry.d.ts', 'runtime/listeners.d.ts', 'runtime/nodes.d.ts', 'inline-worker.d.ts']) rmSync(path.join(dist, f), { recursive: true, force: true });
+for (const f of ['engine', 'engine-entry.d.ts', 'runtime.d.ts', 'runtime/listeners.d.ts', 'runtime/nodes.d.ts', 'inline-worker.d.ts']) rmSync(path.join(dist, f), { recursive: true, force: true });
 
 const kb = n => `${(n / 1024).toFixed(1)} KB`;
 for (const f of readdirSync(dist).filter(f => f.endsWith('.js'))) {
