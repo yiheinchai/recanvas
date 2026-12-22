@@ -290,6 +290,8 @@ export interface CompositorHost {
   readonly cullGen: number;
   /** Stamp of the boxes marked as animated for this paint (Box.animRoot / noCull). */
   readonly animStamp: number;
+  /** Real elements (frames, videos) are shown in the page, which needs its own tiles under the overlay. */
+  readonly hasIslands: boolean;
 }
 
 type R = { x0: number; y0: number; x1: number; y1: number };
@@ -344,6 +346,9 @@ export class Compositor {
   private layerHost!: HTMLDivElement;
   private tileBox!: HTMLDivElement;
   private vpHost!: HTMLDivElement;
+  /** Where real elements go (see islands.ts): in the page, or above what is fixed to the window. */
+  islands!: HTMLDivElement;
+  islandsTop!: HTMLDivElement;
   /** Called when the compositor finished an element's animations. */
   onLayerEnd: (el: CElement) => void = () => {};
   /** An element's layer went before its animations finished. */
@@ -357,19 +362,21 @@ export class Compositor {
     view.appendChild(first);
     this.host = host;
     const th = document.createElement('div');
-    th.setAttribute('aria-hidden', 'true');
     th.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;overflow:visible;pointer-events:none;z-index:0;contain:layout style';
     view.insertBefore(th, first);
     this.tileHost = th;
     const inner = (z: number, css = 'position:absolute;left:0;top:0;width:0;height:0') => { const e = document.createElement('div'); e.style.cssText = `${css};z-index:${z};pointer-events:none`; return e; };
     this.tileBox = th.appendChild(inner(0));
     this.layerHost = th.appendChild(inner(1));
+    this.tileBox.setAttribute('aria-hidden', 'true'); this.layerHost.setAttribute('aria-hidden', 'true');
+    this.islands = th.appendChild(inner(2));
     first.style.pointerEvents = 'none';
     const s0 = new OverlaySeg(rc);
     first.after(s0.el);
     this.segs.push(s0);
     this.vpHost = view.appendChild(inner(0, 'position:fixed;left:0;top:0;width:0;height:0'));
     this.vpHost.setAttribute('aria-hidden', 'true');
+    this.islandsTop = view.appendChild(inner(0, 'position:fixed;left:0;top:0;width:0;height:0'));
     const s = document.createElement('div');
     s.setAttribute('aria-hidden', 'true');
     s.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:0;touch-action:auto;outline:none;-webkit-tap-highlight-color:transparent;background:transparent';
@@ -378,7 +385,7 @@ export class Compositor {
   }
   /** Take all of it out of the page. */
   dispose() {
-    for (const e of [this.tileHost, this.vpHost, this.surface, ...this.segs.map(s => s.el), ...this.backdrops]) e.remove();
+    for (const e of [this.tileHost, this.vpHost, this.islandsTop, this.surface, ...this.segs.map(s => s.el), ...this.backdrops]) e.remove();
     this.rc?.dispose();
   }
 
@@ -447,7 +454,7 @@ export class Compositor {
       this.pool = [];
     }
     this.tileHost.style.width = `${w}px`;
-    const flat = h.docH <= h.vh && h.docW <= h.vw && !this.pageLayer;
+    const flat = h.docH <= h.vh && h.docW <= h.vw && !this.pageLayer && !h.hasIslands;
     if (flat !== this.flat) {
       this.flat = flat;
       // (what replaces it is drawn first)

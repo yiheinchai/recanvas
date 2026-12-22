@@ -1,6 +1,7 @@
 // The canvas engine: virtual document → styles → boxes → layout → paint, plus the Host geometry API.
 
 import { topLayer, CElement, CNode, CText, cdoc, setHost, ELEMENT_NODE, TEXT_NODE, type Host, imageHooks, selectorHooks, canvasHooks, svgHooks, isNaturallyFocusable, mirrorHooks } from './dom';
+import { Islands, ISLANDS } from './islands';
 import { installFilter } from './raster/filter';
 import { containerSize } from './css/containers';
 import { StyleEngine, collectStyleTexts, explicitInherit, inheritedChange, dropStyleKey, cloneStyle, ownStyle } from './css/cascade';
@@ -231,6 +232,8 @@ export class Engine implements Host {
     mq.addEventListener?.('change', () => { this.styles.clearMedia(); this.restyleAll(); });
   }
 
+  islands: Islands = new Islands(this);
+  get hasIslands() { return this.islands.any; }
   private setCompositor(raster: RasterClient | null) {
     if (!raster) { installFilter(OffscreenCanvasRenderingContext2D.prototype); installFilter(CanvasRenderingContext2D.prototype); }
     const comp = this.comp = new Compositor(this, this.canvas, raster);
@@ -586,6 +589,7 @@ export class Engine implements Host {
     el.styleDirty = true;
     if (el.localName === 'img') { if (el.getAttribute('src')) this.loadImage(el); }
     else if (el.localName === 'style' && !el.isSvg) this.styleTextsDirty = true;
+    else if (ISLANDS.has(el.localName)) this.islands.add(el);
     const kids = el.childNodes;
     for (let i = 0; i < kids.length; i++) if (kids[i].nodeType === ELEMENT_NODE) { el._sd = true; this.joined(kids[i] as CElement); }
   }
@@ -1370,6 +1374,7 @@ export class Engine implements Host {
     this.needPaint = false;
     this.paintAll = false;
     this.frameCount++;
+    if (this.hasIslands) this.islands.place();
     this.cover();
     if (this.animating) this.schedule();
     if (this.anim.active) this.scheduleAnim();
@@ -1428,7 +1433,7 @@ export class Engine implements Host {
       }
       if (!q || b.style.visibility === 'hidden') { st.why = 'ink'; continue; }
       // where the page does not scroll it is painted on the viewport's canvases
-      const flat = this.docH <= this.vh && this.docW <= this.vw && !this.comp.pageLayer;
+      const flat = this.docH <= this.vh && this.docW <= this.vw && !this.comp.pageLayer && !this.hasIslands;
       const vp = inVp || flat;
       if (parent && parent.vp !== vp) { st.why = 'parent'; continue; }
       if (q.x1 <= -200 || q.y1 <= -200 || q.x0 >= this.vw + 200 || q.y0 >= this.vh + 200) {

@@ -27,7 +27,9 @@ function intrinsicSize(b: Box): { w: number | null; h: number | null; ratio: num
       return { w, h, ratio: ratio ?? (w && h ? w / h : null) };
     }
     case 'canvas': return { w: parseInt(el.getAttribute('width') || '300', 10), h: parseInt(el.getAttribute('height') || '150', 10), ratio: null };
-    case 'iframe': case 'video': case 'object': case 'embed': return { w: 300, h: 150, ratio: null };
+    case 'audio': return { w: 300, h: 54, ratio: null };
+    case 'video': { const m = el as unknown as HTMLVideoElement; if (m.videoWidth && m.videoHeight) return { w: m.videoWidth, h: m.videoHeight, ratio: m.videoWidth / m.videoHeight }; return { w: 300, h: 150, ratio: 2 }; }
+    case 'iframe': case 'object': case 'embed': return { w: 300, h: 150, ratio: null };
   }
   return { w: null, h: null, ratio: null };
 }
