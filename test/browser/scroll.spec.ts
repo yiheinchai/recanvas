@@ -36,7 +36,7 @@ test('what is blurred is redrawn as far as it spreads', async ({ browser }) => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
     await page.goto(`${FEATURES}/features/?renderer=${r}`);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(2000);
-    const box = await page.evaluate(() => { const c = document.querySelector('[data-case="Blurred blobs in clipped boxes"]')!; scrollTo(0, c.getBoundingClientRect().y + scrollY - 100); const q = c.getBoundingClientRect(); return { x: q.x, y: q.y, width: q.width, height: q.height }; });
+    const box = await page.evaluate(() => { const c = document.querySelector('[data-case="Blurred blobs in clipped boxes"]')!; document.body.style.paddingBottom = '900px'; scrollTo(0, c.getBoundingClientRect().y + scrollY - 100); const q = c.getBoundingClientRect(); return { x: q.x, y: q.y, width: q.width, height: q.height }; });
     await page.waitForTimeout(500);
     for (const f of [
       () => { document.querySelector<HTMLElement>('.bb i:nth-child(1)')!.style.left = '60px'; },
@@ -44,7 +44,7 @@ test('what is blurred is redrawn as far as it spreads', async ({ browser }) => {
       () => { document.querySelector<HTMLElement>('.bb i:nth-child(2)')!.style.filter = 'blur(4px)'; },
       () => { document.querySelector<HTMLElement>('.bb b')!.style.top = '20px'; },
     ]) { await page.evaluate(f); await page.waitForTimeout(250); }
-    shots.push(cut(await shot(page), Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height)));
+    shots.push(cut(await shot(page), Math.round(box.x), Math.round(box.y), Math.min(1000 - Math.round(box.x), Math.round(box.width)), Math.min(900 - Math.round(box.y), Math.round(box.height))));
     await page.close();
   }
   expect(100 * pixelmatch(shots[0].data, shots[1].data, undefined as never, shots[0].width, shots[0].height, { threshold: 0.1 }) / (shots[0].width * shots[0].height)).toBeLessThan(0.3);
