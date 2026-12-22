@@ -535,7 +535,7 @@ export function applyLonghand(cs: ComputedStyle, name: string, v: string, env: C
   const P = cs as unknown as Record<string, unknown>;
   switch (name) {
     case 'display': {
-      const map: Record<string, string> = { 'block flow': 'block', 'inline flow': 'inline', 'inline flow-root': 'inline-block', 'block flex': 'flex', 'inline flex': 'inline-flex', 'block grid': 'grid', 'inline grid': 'inline-grid', 'block flow-root': 'flow-root', '-webkit-inline-box': 'inline-flex', 'inline-list-item': 'list-item' };
+      const map: Record<string, string> = { 'block flow': 'block', 'inline flow': 'inline', 'inline flow-root': 'inline-block', 'block flex': 'flex', 'inline flex': 'inline-flex', 'block grid': 'grid', 'inline grid': 'inline-grid', 'block flow-root': 'flow-root', 'inline-list-item': 'list-item' };
       P.display = map[lv] ?? lv; return true;
     }
     case 'top': case 'right': case 'bottom': case 'left': case 'margin-top': case 'margin-right': case 'margin-bottom': case 'margin-left': {
@@ -732,7 +732,11 @@ export function finalizeStyle(cs: ComputedStyle, env: ComputeEnv, parentDisplay:
     const map: Record<string, string> = { inline: 'block', 'inline-block': 'block', 'inline-flex': 'flex', 'inline-grid': 'grid', 'inline-table': 'table', 'table-row': 'block', 'table-cell': 'block', 'table-row-group': 'block', 'table-caption': 'block', 'table-header-group': 'block', 'table-footer-group': 'block' };
     if (d in map && !(d.startsWith('table') && pd != null && !(pd === 'flex' || pd === 'inline-flex' || pd === 'grid' || pd === 'inline-grid') && !env.isRoot && cs.position !== 'absolute' && cs.position !== 'fixed' && cs.float === 'none')) cs.display = map[d];
   }
-  if (cs.display === '-webkit-box') cs.display = cs.boxOrient === 'vertical' ? 'block' : 'flex';
+  // (only such a box counts its lines)
+  const stacked = (d === '-webkit-box' || d === '-webkit-inline-box') && cs.boxOrient === 'vertical';
+  if (!stacked) cs.lineClamp = null;
+  if (d === '-webkit-box') cs.display = stacked ? 'flow-root' : 'flex';
+  else if (d === '-webkit-inline-box') cs.display = blockify ? (stacked ? 'flow-root' : 'flex') : stacked ? 'inline-block' : 'inline-flex';
 }
 
 export function substituteAll(v: string, lookup: (n: string) => string | undefined): string | null {
