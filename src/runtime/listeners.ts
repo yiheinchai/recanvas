@@ -8,6 +8,8 @@
 // Libraries often add such listeners while they load, before it is known which renderer the page uses. Until then
 // every listener is given to the browser as usual and noted; when canvas mode starts, the noted ones move over.
 
+import { drawn } from './nodes';
+
 /** Events the engine dispatches itself. */
 export const VIRTUAL_TYPES = new Set([
   'pointerdown', 'pointerup', 'pointermove', 'pointercancel', 'pointerover', 'pointerout', 'pointerenter', 'pointerleave', 'gotpointercapture', 'lostpointercapture',
@@ -53,6 +55,7 @@ const held = (type: string, capture: boolean) => VIRTUAL_TYPES.has(type) || (cap
 
 function patchedAdd(this: EventTarget, type: string, fn: EventListenerOrEventListenerObject | null, opts?: boolean | AddEventListenerOptions) {
   const t = this ?? window;
+  if (drawn.is?.(t)) { t.addEventListener(type, fn, opts); return; }
   if (fn && mode !== 'dom') {
     if (isRoot(t)) {
       if (held(type, captureOf(opts))) {
@@ -66,6 +69,7 @@ function patchedAdd(this: EventTarget, type: string, fn: EventListenerOrEventLis
 }
 function patchedRemove(this: EventTarget, type: string, fn: EventListenerOrEventListenerObject | null, opts?: boolean | EventListenerOptions) {
   const t = this ?? window;
+  if (drawn.is?.(t)) { t.removeEventListener(type, fn, opts); return; }
   if (fn && mode !== 'dom') {
     if (isRoot(t) || t === document.body) forget(t, type, fn, captureOf(opts));
     if (mode === 'canvas') twinHook.of?.(t)?.removeEventListener(type, fn, opts);

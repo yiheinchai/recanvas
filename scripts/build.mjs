@@ -35,7 +35,7 @@ const reactForCjs = {
 const shared = {
   name: 'shared',
   setup(b) {
-    b.onResolve({ filter: /(^|\/)runtime\/(config|listeners)$/ }, a => (a.importer.endsWith('runtime.ts') ? undefined : { path: './runtime.js', external: true }));
+    b.onResolve({ filter: /(^|\/)runtime\/\w+$/ }, a => (a.importer.endsWith('runtime.ts') ? undefined : { path: './runtime.js', external: true }));
     b.onResolve({ filter: /\/engine-entry$/ }, () => ({ path: './engine.js', external: true }));
     b.onResolve({ filter: /^\.\/client$/ }, () => ({ path: './client.js', external: true }));
   },
@@ -62,7 +62,7 @@ for (const f of readdirSync(dist)) {
 if (!process.argv.includes('--no-types')) execFileSync(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.build.json'], { cwd: root, stdio: 'inherit' });
 
 // declarations of what the entry points export; the rest is internal
-for (const f of ['engine', 'engine-entry.d.ts', 'runtime/listeners.d.ts', 'inline-worker.d.ts']) rmSync(path.join(dist, f), { recursive: true, force: true });
+for (const f of ['engine', 'engine-entry.d.ts', 'runtime/listeners.d.ts', 'runtime/nodes.d.ts', 'inline-worker.d.ts']) rmSync(path.join(dist, f), { recursive: true, force: true });
 
 const kb = n => `${(n / 1024).toFixed(1)} KB`;
 for (const f of readdirSync(dist).filter(f => f.endsWith('.js'))) {

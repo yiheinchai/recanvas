@@ -1,6 +1,6 @@
 // The canvas engine: virtual document → styles → boxes → layout → paint, plus the Host geometry API.
 
-import { topLayer, CElement, CNode, CText, cdoc, setHost, ELEMENT_NODE, TEXT_NODE, type Host, imageHooks, selectorHooks, canvasHooks, isNaturallyFocusable } from './dom';
+import { topLayer, CElement, CNode, CText, cdoc, setHost, ELEMENT_NODE, TEXT_NODE, type Host, imageHooks, selectorHooks, canvasHooks, svgHooks, isNaturallyFocusable } from './dom';
 import { installFilter } from './raster/filter';
 import { containerSize } from './css/containers';
 import { StyleEngine, collectStyleTexts, explicitInherit, inheritedChange, dropStyleKey, cloneStyle, ownStyle } from './css/cascade';
@@ -11,7 +11,7 @@ import { Box, buildBox, anonStyle, bumpBuild, bumpPass, touch, touchNext, passGe
 import { layoutBox, preLayoutBox, assignWithin, layoutAbsChildren, assignContainingBlocks, bumpGen, fixStaleInternals } from './layout/layout';
 import { fontsLoading, measure, onFontLoaded, clearTextCaches, metrics, fontString, lineHeightPx } from './layout/text';
 import { deviceInk, layerInk, beginFrame, computeAbsolute, establishesSC, chainOf, transformMatrix, collect, collectZ, stable, contentOps, type PaintEnv, type Op, type Layers, radii, wrapTextareaLines } from './paint/paint';
-import { hitSvg } from './paint/svg';
+import { bboxOf, hitSvg, matrixIn, outlineOf, rectIn } from './paint/svg';
 import type { RasterClient } from './raster/client';
 import { Compositor } from './compositor';
 import { Damager } from './damage';
@@ -131,6 +131,9 @@ function holdsStyleEl(node: CNode): boolean {
 
 interface Spans { y: Float64Array; via: Int32Array; of: Box[] }
 
+/** Everything below has to be matched again (a selector made it depend on this element). */
+type Deep = CElement & { _deepDirty?: boolean };
+
 export class Engine implements Host {
   canvas: HTMLCanvasElement;
   ctx!: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -198,13 +201,16 @@ export class Engine implements Host {
     view.appendChild(this.spacer);
     this.restyleAll();
     setHost(this);
+    svgHooks.geometry = (el, what) => this.svgGeometry(el, what);
+    svgHooks.totalLength = el => { try { return outlineOf(el).getTotalLength(); } catch { return 0; } };
+    svgHooks.pointAt = (el, l) => { try { return outlineOf(el).getPointAtLength(l); } catch { return new DOMPoint(); } };
     selectorHooks.matches = (el, sel) => { const l = parseSelectorList(sel); if (!l) throw new DOMException(`'${sel}' is not a valid selector`, 'SyntaxError'); return matchesList(el, l); };
     selectorHooks.queryAll = (root, sel, first) => qsa(root, sel, first);
     imageHooks.load = el => this.loadImage(el);
     this.initCanvasHooks();
     onFontLoaded(() => { clearTextCaches(); this.invalidateLayout(); });
     this.measureViewport();
-    window.addEventListener('resize', () => { this.measureViewport(); this.needStyle = true; this.invalidateLayout(); });
+    window.addEventListener('resize', () => this.resized());
     window.visualViewport?.addEventListener('resize', () => { this.measureViewport(); this.invalidateLayout(); });
     // scrolling the page moves its tiles natively: a frame only paints what came into view (and moved sticky boxes)
     nativeAdd(window, 'scroll', () => { this.geomEpoch++; if (this.offscreen.size) this.wakeOffscreen(); this.schedule(); }, { passive: true });
@@ -218,6 +224,7 @@ export class Engine implements Host {
       }
     }).observe(document.head, { childList: true, subtree: true, characterData: true });
     nativeAdd(document, 'load', e => { if ((e.target as Element)?.tagName === 'LINK' && /stylesheet/i.test((e.target as Element).getAttribute('rel') ?? '')) { this.sheetsDirty = true; this.needStyle = true; this.schedule(); } }, true);
+    this.styles.onMedia = () => this.restyleAll();
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     mq.addEventListener?.('change', () => { this.styles.clearMedia(); this.restyleAll(); });
   }
@@ -270,13 +277,16 @@ export class Engine implements Host {
 
   cursor = 'auto';
 
+  private resized() { this.measureViewport(); this.needStyle = true; this.invalidateLayout(); }
+  private winW = innerWidth; private winH = innerHeight;
   measureViewport() {
+    this.winW = innerWidth; this.winH = innerHeight;
     const de = document.documentElement;
     this.vw = de.clientWidth || innerWidth;
     this.vh = de.clientHeight || innerHeight;
     this.dpr = window.devicePixelRatio || 1;
     // (the compositor sizes its canvases when it paints)
-    this.styles.setViewport(innerWidth, innerHeight);
+    if (this.styles.setViewport(innerWidth, innerHeight) && cdoc.documentElement.computed) this.restyleAll();
     this.geomEpoch++;
   }
 
@@ -369,7 +379,7 @@ export class Engine implements Host {
       const el = node as CElement;
       el.styleDirty = true;
       this.flagUp(el);
-      if (subtree) (el as CElement & { _childDirty?: boolean })._childDirty = true;
+      if (subtree) (el as Deep)._deepDirty = true;
     } else this.needLayout = true;
     // whether layout must run is decided by restyle(), from what actually changed
     this.needStyle = true; this.schedule();
@@ -691,7 +701,8 @@ export class Engine implements Host {
     const prev = el.computed;
     const dirty = force || el.styleDirty || !prev;
     // children are restyled when a selector made them depend on this element, or when what they inherit changed
-    let forceKids = !!(el as CElement & { _childDirty?: boolean })._childDirty;
+    const deep = !!(el as Deep)._deepDirty;
+    let forceKids = deep || !!(el as CElement & { _childDirty?: boolean })._childDirty;
     // independent inherited properties the parent changed, passed on to the children without a cascade
     let kidIndep: (keyof ComputedStyle)[] | null = null;
     if (!dirty && indep && parent) kidIndep = this.inheritIndependent(el, parent, indep);
@@ -748,6 +759,7 @@ export class Engine implements Host {
       if (lv >= 3) this.markLayout(el); else if (lv > 0) this.restyled.push(el);
     }
     (el as CElement & { _childDirty?: boolean })._childDirty = false;
+    if (deep) { (el as Deep)._deepDirty = false; for (const c of el.childNodes) if (c.nodeType === ELEMENT_NODE) (c as Deep)._deepDirty = true; }
     const cs = el.computed!;
     if (dirty && !forceKids) {
       const ch = prev ? (prev === cs ? false : inheritedChange(prev, cs)) : true;
@@ -1214,6 +1226,8 @@ export class Engine implements Host {
   ensureLayout() {
     if (!this.ready) return;
     syncTwins();
+    // (code may ask before the window's resize event has come)
+    if (innerWidth !== this.winW || innerHeight !== this.winH) this.resized();
     if (this.needStyle) this.restyle();
     if (this.needLayout || !this.htmlBox) { this.layout(); this.needDiff = true; }
     // styles that depend on how large a container turned out (outer containers settle first)
@@ -1657,11 +1671,32 @@ export class Engine implements Host {
     return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
   }
 
-  svgChildRect(el: CElement): Rect {
+  /** The outer <svg> an SVG element is drawn by, and the content box of it in the page's coordinates. */
+  private svgRoot(el: CElement): { root: CElement; b: Box; x: number; y: number; w: number; h: number } | null {
     let root: CElement | null = el;
     while (root && !(root.localName === 'svg' && root.box)) root = root.parentNode;
-    if (!root?.box) return { x: 0, y: 0, width: 0, height: 0 };
-    return this.rectOfBox(root.box) ?? { x: 0, y: 0, width: 0, height: 0 };
+    const b = root?.box;
+    return root && b ? { root, b, x: b.ax + b.bl + b.pl, y: b.ay + b.bt + b.pt, w: b.w - b.bl - b.br - b.pl - b.pr, h: b.h - b.bt - b.bb - b.pt - b.pb } : null;
+  }
+  svgChildRect(el: CElement): Rect {
+    const s = this.svgRoot(el);
+    if (!s) return { x: 0, y: 0, width: 0, height: 0 };
+    const r = rectIn(el, s.root, s.w, s.h);
+    return this.clientRectOf(s.b, s.x + r.x, s.y + r.y, r.w, r.h);
+  }
+  /** SVG: getBBox, and the matrices from an element's coordinates to its outer <svg> and to the window. */
+  svgGeometry(el: CElement, what: 'box' | 'ctm' | 'screen') {
+    this.settle(el);
+    const s = this.svgRoot(el);
+    if (!s) return null;
+    const { m, vw, vh } = matrixIn(el, s.root, s.w, s.h);
+    if (what === 'box') return bboxOf(el, vw, vh);
+    if (what === 'ctm') return m;
+    // (the box may be transformed: the matrix follows from where three of its points are)
+    const at = (x: number, y: number) => Engine.mapOut(this.boxOps(s.b), s.x + x, s.y + y);
+    this.prepGeom();
+    const o = at(0, 0), i = at(1, 0), j = at(0, 1);
+    return new DOMMatrix([i.x - o.x, i.y - o.y, j.x - o.x, j.y - o.y, o.x, o.y]).multiply(m);
   }
 
   rangeRects(node: CNode, start: number, end: number): DOMRect[] {
@@ -1989,19 +2024,21 @@ export class Engine implements Host {
       else { const h = this.hitInline(it, cx, cy); if (h) return h; }
     }
     ys = L.blocks.length ? this.spanYs(blocks, cy) : [];
-    for (let i = L.blocks.length - 1; i >= 0; i--) { const y = ys[blocks.via[i]]; if (y < blocks.y[2 * i] || y >= blocks.y[2 * i + 1]) continue; const b = L.blocks[i]; if (this.boxHit(b, cx, cy)) { const el = this.elOf(b); if (el) return { el, box: b }; } }
+    for (let i = L.blocks.length - 1; i >= 0; i--) { const y = ys[blocks.via[i]]; if (y < blocks.y[2 * i] || y >= blocks.y[2 * i + 1]) continue; const h = this.hitOwn(L.blocks[i], cx, cy); if (h) return h; }
     for (let i = neg.length - 1; i >= 0; i--) { const h = this.hitSC(neg[i], cx, cy); if (h) return h; }
-    if (r.parent?.parent && this.boxHit(r, cx, cy)) {
-      if (r.inner === 'replaced' && r.el?.localName === 'svg') {
-        const p = this.local(r, cx, cy)!;
-        const cxl = p.x - (r.ax + r.bl + r.pl), cyl = p.y - (r.ay + r.bt + r.pt);
-        const shape = hitSvg(r.el, cxl, cyl, r.w - r.bl - r.br - r.pl - r.pr, r.h - r.bt - r.bb - r.pt - r.pb, this.ctx);
-        if (shape) return { el: shape, box: r };
-      }
-      const el = this.elOf(r); if (el) return { el, box: r };
-    }
-    // svg root with overflow visible: shapes outside the box
+    if (r.parent?.parent) return this.hitOwn(r, cx, cy);
     return null;
+  }
+  /** The element under the point, if it is in the box itself (for an <svg>: the shape there). */
+  private hitOwn(b: Box, cx: number, cy: number): Hit | null {
+    if (!this.boxHit(b, cx, cy)) return null;
+    const el = this.elOf(b);
+    if (el && b.inner === 'replaced' && el.localName === 'svg') {
+      const p = this.local(b, cx, cy)!;
+      const shape = hitSvg(el, p.x - (b.ax + b.bl + b.pl), p.y - (b.ay + b.bt + b.pt), b.w - b.bl - b.br - b.pl - b.pr, b.h - b.bt - b.bb - b.pt - b.pb, this.ctx);
+      if (shape) return { el: shape, box: b };
+    }
+    return el ? { el, box: b } : null;
   }
 
   private hitInline(owner: Box, cx: number, cy: number): Hit | null {

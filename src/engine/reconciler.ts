@@ -5,7 +5,7 @@ import { DefaultEventPriority, DiscreteEventPriority, ContinuousEventPriority, N
 import { createContext, version } from 'react';
 import type { RootOptions } from 'react-dom/client';
 import { CElement, CNode, CText, cdoc, SVG_NS, HTML_NS, camelToKebab, getHost, ELEMENT_NODE } from './dom';
-import { twinFor } from './twins';
+import { portalTwin } from './twins';
 import { isHeadTag, syncHead, trackHeadTag } from './head';
 
 type Props = Record<string, unknown>;
@@ -154,7 +154,7 @@ export function mapContainer(c: unknown): CElement {
   if (c instanceof CNode) return c as CElement;
   if (typeof Node !== 'undefined' && c instanceof Node) {
     if (c === document) return cdoc.body;
-    if (c.nodeType === ELEMENT_NODE) return twinFor(c as Element);
+    if (c.nodeType === ELEMENT_NODE) return portalTwin(c as Element);
     // (component libraries render what is not shown yet into a fragment)
     if (c.nodeType === 11 && !('host' in c)) { let f = fragments.get(c); if (!f) { f = new CElement('div', HTML_NS); fragments.set(c, f); } return f; }
   }

@@ -105,14 +105,16 @@ export function layoutFlex(box: Box, space: Space) {
     const basis = cs.flexBasis;
     let base: number | null = null;
     if (basis !== 'auto' && basis !== 'content') {
-      if (typeof basis === 'number' || (typeof basis === 'object' && basis && 'px' in basis && (mainSize != null || basis.pct === 0))) {
+      if (typeof basis === 'number' || (typeof basis === 'object' && basis && 'px' in basis && (mainSize != null || (row && basis.pct === 0)))) {
         const px = lt(resolveLen(basis as Parameters<typeof resolveLen>[0], mainSize ?? 0));
         base = cs.boxSizing === 'border-box' ? Math.max(px, row ? bpW(c) : bpH(c)) : px + (row ? bpW(c) : bpH(c));
       } else if (basis === 'min-content' || basis === 'max-content' || basis === 'fit-content') {
         base = row ? (basis === 'min-content' ? minContent(c) : maxContent(c)) : null;
       }
     }
-    if (base == null && basis !== 'content') {
+    // (a percentage of a height that is not known yet is the content's height)
+    const content = basis === 'content' || (typeof basis === 'object' && basis && 'pct' in basis && mainSize == null && !row);
+    if (base == null && !content) {
       const main = row ? resolveWidth(c, cs.width, cw) : resolveHeight(c, cs.height, percentHBasis);
       if (main != null) base = main;
     }

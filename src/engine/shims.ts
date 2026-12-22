@@ -8,10 +8,11 @@ import { resolveLen, type Len } from './css/values';
 import { transformValue } from './paint/paint';
 import { isLegacy, parseColor, rgbaString } from './paint/color';
 import type { Box } from './layout/box';
-import { adopt, twinFor, twinOf } from './twins';
+import { adopt, realOf, showDrawn, twinFor, twinOf } from './twins';
 import { foreignHooks } from './dom';
 import { realActive } from './host';
 import { nativeAdd } from '../runtime/listeners';
+import { drawn as drawnNodes } from '../runtime/nodes';
 import { VEvent } from './events';
 import { formDataOf } from './forms';
 import { installMutationObserver } from './mutations';
@@ -317,6 +318,9 @@ export function installShims(eng: Engine) {
   def(realDoc, 'elementFromPoint', (x: number, y: number) => eng.elementFromPoint(x, y));
   def(realDoc, 'elementsFromPoint', (x: number, y: number) => { const e = eng.elementFromPoint(x, y); const out: CElement[] = []; for (let n = e; n; n = n.parentNode) out.push(n); return out; });
   def(realDoc, 'caretRangeFromPoint', () => null);
+  // what <body> holds is the drawn tree, with the elements that are not drawn (scripts) after it
+  const kidsOf = Object.getOwnPropertyDescriptor(Node.prototype, 'childNodes')!.get!;
+  showDrawn(realDoc.body, cdoc.body, () => Array.from(kidsOf.call(realDoc.body) as NodeListOf<Node>).filter(n => n.nodeType === ELEMENT_NODE && !twinOf(n)));
   def(cdoc, 'elementFromPoint', (x: number, y: number) => eng.elementFromPoint(x, y));
   def(cdoc, 'elementsFromPoint', (x: number, y: number) => realDoc.elementsFromPoint(x, y));
   def(cdoc, 'createRange', () => new VRange());
@@ -331,6 +335,7 @@ export function installShims(eng: Engine) {
   Object.defineProperty(realDoc, 'activeElement', { configurable: true, get: () => { if (eng.focusEl) return eng.focusEl; const a = realActive(); return a && !a.isConnected ? realDoc.body : a && a.getRootNode() !== realDoc ? realDoc.body : a ?? realDoc.body; } });
   
 
+  drawnNodes.is = n => n instanceof CNode;
   // real elements accept drawn nodes: they go into the element's counterpart
   const NP = Node.prototype;
   const vthis = (n: Node): CNode => (n === realDoc ? cdoc.documentElement : n.nodeType === ELEMENT_NODE ? twinFor(n as Element) : cdoc.body);
@@ -338,7 +343,7 @@ export function installShims(eng: Engine) {
   for (const [k, at] of [['appendChild', 0], ['insertBefore', 0], ['removeChild', 0], ['replaceChild', 0], ['contains', 0], ['compareDocumentPosition', 0]] as const) {
     const f = NP[k] as (...a: unknown[]) => unknown;
     def(NP, k, function (this: Node, ...a: unknown[]) {
-      if (!(a[at] instanceof CNode)) return f.apply(this, a);
+      if (!(a[at] instanceof CNode)) { if (a[1] instanceof CNode && k === 'insertBefore') a[1] = realOf(a[1]); return f.apply(this, a); }
       if (k === 'contains') return this === realDoc || this === realDoc.documentElement ? (a[0] as CNode).isConnected : twinOf(this)?.contains(a[0]) ?? false;
       return (vthis(this) as unknown as Record<string, (...x: unknown[]) => unknown>)[k](a[0], ref(a[1]));
     });

@@ -12,6 +12,9 @@ export interface LenCtx {
 }
 
 /** A length that may depend on a percentage basis: px + pct% of basis, or a deferred function. */
+/** Has any length been given in units of the window's size? Then a new size changes styles. */
+export const viewportUnits = { used: false };
+
 export type Len = number | { px: number; pct: number } | { fn: (basis: number) => number };
 export const AUTO = 'auto' as const;
 export type LenAuto = Len | 'auto';
@@ -136,10 +139,10 @@ export function unitToPx(n: number, unit: string, ctx: LenCtx): number | null {
     case '': return n === 0 ? 0 : null;
     case 'rem': return n * ctx.rootFontSize;
     case 'em': return n * ctx.fontSize;
-    case 'vw': case 'svw': case 'lvw': case 'dvw': return (n * ctx.vw) / 100;
-    case 'vh': case 'svh': case 'lvh': case 'dvh': return (n * ctx.vh) / 100;
-    case 'vmin': return (n * Math.min(ctx.vw, ctx.vh)) / 100;
-    case 'vmax': return (n * Math.max(ctx.vw, ctx.vh)) / 100;
+    case 'vw': case 'svw': case 'lvw': case 'dvw': viewportUnits.used = true; return (n * ctx.vw) / 100;
+    case 'vh': case 'svh': case 'lvh': case 'dvh': viewportUnits.used = true; return (n * ctx.vh) / 100;
+    case 'vmin': viewportUnits.used = true; return (n * Math.min(ctx.vw, ctx.vh)) / 100;
+    case 'vmax': viewportUnits.used = true; return (n * Math.max(ctx.vw, ctx.vh)) / 100;
     case 'pt': return (n * 4) / 3;
     case 'pc': return n * 16;
     case 'in': return n * 96;

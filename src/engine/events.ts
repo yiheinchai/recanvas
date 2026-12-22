@@ -22,15 +22,15 @@ const REACT_PROPS: Record<string, string> = {
   gotpointercapture: 'GotPointerCapture', lostpointercapture: 'LostPointerCapture',
   touchstart: 'TouchStart', touchmove: 'TouchMove', touchend: 'TouchEnd', touchcancel: 'TouchCancel',
   keydown: 'KeyDown', keyup: 'KeyUp', keypress: 'KeyPress',
-  focusin: 'Focus', focusout: 'Blur', input: 'Input', change: 'Change', beforeinput: 'BeforeInput', submit: 'Submit', reset: 'Reset', invalid: 'Invalid',
+  focusin: 'Focus', focusout: 'Blur', input: 'Input', change: 'Change', beforeinput: 'BeforeInput', submit: 'Submit', reset: 'Reset',
   wheel: 'Wheel', paste: 'Paste', copy: 'Copy', cut: 'Cut', select: 'Select',
   compositionstart: 'CompositionStart', compositionupdate: 'CompositionUpdate', compositionend: 'CompositionEnd',
   dragstart: 'DragStart', drag: 'Drag', dragend: 'DragEnd', dragenter: 'DragEnter', dragover: 'DragOver', dragleave: 'DragLeave', drop: 'Drop',
   animationstart: 'AnimationStart', animationend: 'AnimationEnd', animationiteration: 'AnimationIteration', transitionend: 'TransitionEnd',
-  toggle: 'Toggle',
+  transitionrun: 'TransitionRun', transitionstart: 'TransitionStart', transitioncancel: 'TransitionCancel',
 };
 // target-only in React
-const REACT_NONBUBBLING: Record<string, string> = { scroll: 'Scroll', load: 'Load', error: 'Error', toggle: 'Toggle', scrollend: 'ScrollEnd' };
+const REACT_NONBUBBLING: Record<string, string> = { scroll: 'Scroll', load: 'Load', error: 'Error', toggle: 'Toggle', beforetoggle: 'BeforeToggle', scrollend: 'ScrollEnd', close: 'Close', cancel: 'Cancel', invalid: 'Invalid' };
 
 type Fiber = { tag: number; stateNode: unknown; return: Fiber | null };
 
@@ -198,8 +198,9 @@ export function dispatch(target: CNode, ev: VEvent, opts: { reactName?: string |
   const stopped = () => ev._stopped;
   const run = () => {
     if (connected) { invokeRegistry(window, ev, true); if (stopped()) return; invokeRegistry(document, ev, true); if (stopped()) return; }
-    if (rname) {
-      for (let i = rpath.length - 1; i >= 0; i--) { invokeReact(rpath[i], ev, `on${rname}Capture`); if (stopped()) return; }
+    const cname = rname ?? nonBubblingReact;
+    if (cname) {
+      for (let i = rpath.length - 1; i >= 0; i--) { invokeReact(rpath[i], ev, `on${cname}Capture`); if (stopped()) return; }
     }
     for (let i = path.length - 1; i > 0; i--) { invokeNode(path[i], ev, 1); if (stopped()) return; }
     invokeNode(path[0], ev, 2); if (stopped()) return;
@@ -245,7 +246,7 @@ export class Input {
     p.setAttribute('aria-hidden', 'true');
     p.setAttribute('autocomplete', 'off');
     p.tabIndex = -1;
-    p.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;padding:0;border:0;margin:0;resize:none;overflow:hidden;font-size:16px;line-height:1;color:transparent;background:transparent;caret-color:transparent;pointer-events:none;z-index:-1;white-space:pre;outline:none';
+    p.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;transform-origin:0 0;padding:0;border:0;margin:0;resize:none;overflow:hidden;font-size:16px;line-height:1;color:transparent;background:transparent;caret-color:transparent;pointer-events:none;z-index:-1;white-space:pre;outline:none';
     viewRoot().appendChild(p);
     this.proxy = p;
     eng.dispatchSimple = (el, type, bubbles) => this.simple(el, type, { bubbles });
@@ -553,6 +554,7 @@ export class Input {
       if (ctrl && !ctrl.contains(target) && ctrl !== target) {
         if (isTextField(ctrl) || ctrl.localName === 'select') { this.setFocus(ctrl); return; }
         this.synthClick(ctrl);
+        if (this.eng.isFocusable(ctrl)) this.setFocus(ctrl, { preventScroll: true });
       }
       return;
     }
@@ -1131,9 +1133,17 @@ export class Input {
     if (!el) return;
     const r = this.eng.rectOf(el);
     if (!r) return;
-    const s = this.proxy.style;
+    const s = this.proxy.style, c = el.computed, b = el.box;
     s.left = `${Math.max(0, r.x)}px`; s.top = `${Math.max(0, r.y)}px`;
-    s.width = `${Math.max(1, r.width)}px`; s.height = `${Math.max(1, Math.min(r.height, 40))}px`;
+    if (!c || !b) return;
+    // The same lines as the drawn text, so the arrow keys move the caret as they would there. (Text under 16px makes
+    // iOS zoom in: small text is laid out at 16px and scaled down.)
+    const k = c.fontSize && c.fontSize < 16 ? 16 / c.fontSize : 1, multi = el.localName === 'textarea';
+    s.font = `${c.fontStyle} ${c.fontWeight} ${c.fontSize * k}px ${c.fontFamily}`;
+    s.letterSpacing = c.letterSpacing ? `${c.letterSpacing * k}px` : ''; s.wordSpacing = c.wordSpacing ? `${c.wordSpacing * k}px` : '';
+    s.whiteSpace = multi ? (c.textWrapMode === 'nowrap' ? 'pre' : 'pre-wrap') : 'pre';
+    s.width = `${Math.max(1, (multi ? b.w - b.bl - b.br - b.pl - b.pr : r.width) * k)}px`; s.height = `${Math.max(1, Math.min(r.height, 40) * k)}px`;
+    s.transform = k === 1 ? '' : `scale(${1 / k})`;
   }
   onProxyBlur() {
     // the real proxy lost focus (e.g. iOS "done" or window blur): mirror by blurring the virtual field

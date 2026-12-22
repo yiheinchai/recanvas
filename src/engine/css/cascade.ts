@@ -8,7 +8,7 @@ import { UA_CSS, controlDefaults } from './ua';
 import { matchesContainer, evalCondition, type ContainerQuery } from './containers';
 import { SelectorDeps } from './deps';
 import { splitDeclarations } from '../dom';
-import { rootEm, type LenCtx } from './values';
+import { rootEm, type LenCtx, viewportUnits } from './values';
 
 interface Index {
   byId: Map<string, Rule[]>;
@@ -387,15 +387,24 @@ export class StyleEngine {
   setViewport(w: number, h: number) {
     if (w === this.vp.w && h === this.vp.h) return false;
     this.vp = { w, h };
-    this.clearMedia();
-    return true;
+    let changed = viewportUnits.used;
+    for (const [m, was] of this.mediaCache) if (this.queries.get(m)!.matches !== was) changed = true;
+    if (changed) this.clearMedia();
+    return changed;
   }
+  private queries = new Map<string, MediaQueryList>();
+  /** The answer to some `@media` condition changed (the window's size, dark mode, printing, reduced motion). */
+  onMedia?: () => void;
 
   mediaOk(media: string[] | null): boolean {
     if (!media) return true;
     for (const m of media) {
       let ok = this.mediaCache.get(m);
-      if (ok === undefined) { ok = window.matchMedia(m).matches; this.mediaCache.set(m, ok); }
+      if (ok === undefined) {
+        let q = this.queries.get(m);
+        if (!q) { q = window.matchMedia(m); this.queries.set(m, q); q.addEventListener?.('change', e => { if (this.mediaCache.has(m) && this.mediaCache.get(m) !== e.matches) { this.clearMedia(); this.onMedia?.(); } }); }
+        ok = q.matches; this.mediaCache.set(m, ok);
+      }
       if (!ok) return false;
     }
     return true;

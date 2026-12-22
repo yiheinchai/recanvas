@@ -102,7 +102,7 @@ export class CNode {
   /** Number of element children. */
   _elCount(): number { if (this._eiv !== this._kv) this._reindex(); return this._ecount; }
 
-  get ownerDocument(): CDocument { return cdoc; }
+  get ownerDocument(): Document { return appDocument(); }
   get isConnected(): boolean { let n: CNode | null = this; while (n) { if (n === cdoc.documentElement) return true; n = n.parentNode; } return false; }
   get parentElement(): CElement | null { const p = this.parentNode as unknown as { nodeType?: number } | null; return p && p.nodeType === 1 ? this.parentNode : null; }
   get firstChild(): CNode | null { return this.childNodes[0] ?? null; }
@@ -116,7 +116,7 @@ export class CNode {
   set textContent(_v: string) { /* overridden */ }
   get nodeValue(): string | null { return null; }
   hasChildNodes() { return this.childNodes.length > 0; }
-  getRootNode(): CNode | CDocument { let n: CNode = this; while (n.parentNode) { if ((n.parentNode as unknown) === cdoc) return cdoc; n = n.parentNode; } return n === cdoc.documentElement ? cdoc : n; }
+  getRootNode(): CNode | Document { let n: CNode = this; while (n.parentNode && (n.parentNode as unknown) !== cdoc) n = n.parentNode; return n === cdoc.documentElement ? appDocument() : n; }
 
   contains(other: unknown): boolean {
     let n = other as CNode | null;
@@ -165,6 +165,7 @@ export class CNode {
     return child;
   }
   removeChild<T extends CNode>(child: T): T {
+    if (!(child instanceof CNode)) child = adoptForeign(child) as unknown as T;
     const i = child.parentNode === (this as unknown as CElement) ? child._index() : -1;
     if (i >= 0) {
       this.childNodes.splice(i, 1);
@@ -879,7 +880,11 @@ export class CElement extends CNode {
   scrollIntoViewIfNeeded() { host?.scrollIntoView(this, { block: 'nearest' }); }
   /** Element.checkVisibility(): false without a box (display:none here or above, or not rendered). */
   checkVisibility(opts?: { checkOpacity?: boolean; checkVisibilityCSS?: boolean; opacityProperty?: boolean; visibilityProperty?: boolean }): boolean {
-    if (!this.isConnected || !this.box) return false;
+    if (!this.isConnected) return false;
+    // (what is inside an <svg> has no box of its own)
+    let at: CElement | null = this;
+    if (this.isSvg) while (at && at.isSvg && !at.box) { if ((at.computed as { display?: string } | undefined)?.display === 'none') return false; at = at.parentNode; }
+    if (!at?.box) return false;
     const cs = this.computed as { visibility?: string; opacity?: number } | undefined;
     if ((opts?.checkVisibilityCSS || opts?.visibilityProperty) && cs?.visibility !== 'visible') return false;
     if (opts?.checkOpacity || opts?.opacityProperty) for (let n: CElement | null = this; n; n = n.parentNode) if ((n.computed as { opacity?: number } | undefined)?.opacity === 0) return false;
@@ -895,7 +900,15 @@ export class CElement extends CNode {
   animate() { const a = { finished: Promise.resolve(), cancel() {}, finish() {}, play() {}, pause() {}, onfinish: null, addEventListener() {} }; return a as unknown as Animation; }
   getAnimations() { return [] as Animation[]; }
   // SVG
-  getBBox() { const r = this.getBoundingClientRect(); return { x: 0, y: 0, width: r.width, height: r.height }; }
+  getBBox(): DOMRect { const b = svgHooks.geometry?.(this, 'box') as { x: number; y: number; w: number; h: number } | null | undefined; return new DOMRect(b?.x, b?.y, b?.w, b?.h); }
+  getCTM() { return (svgHooks.geometry?.(this, 'ctm') as DOMMatrix | null | undefined) ?? null; }
+  getScreenCTM() { return (svgHooks.geometry?.(this, 'screen') as DOMMatrix | null | undefined) ?? null; }
+  createSVGPoint() { return new DOMPoint(); }
+  createSVGMatrix() { return new DOMMatrix(); }
+  createSVGRect() { return new DOMRect(); }
+  get ownerSVGElement(): CElement | null { if (!this.isSvg) return null; let n = this.parentNode; while (n && n.isSvg && n.localName !== 'svg') n = n.parentNode; return n?.localName === 'svg' ? n : null; }
+  get viewportElement() { return this.ownerSVGElement; }
+  getComputedTextLength() { return this.getBBox().width; }
   getTotalLength() { return svgHooks.totalLength?.(this) ?? 0; }
   getPointAtLength(l: number) { return svgHooks.pointAt?.(this, l) ?? { x: 0, y: 0 }; }
   // <canvas> elements of the app
@@ -935,7 +948,7 @@ export const topLayer: CElement[] = [];
 export const imageHooks: { load?: (el: CElement) => void } = {};
 export const pointerHooks: { capture?: (el: CElement, id: number) => void; release?: (el: CElement, id: number) => void; has?: (el: CElement, id: number) => boolean } = {};
 export const selectorHooks: { matches?: (el: CElement, sel: string) => boolean; queryAll?: (root: CNode, sel: string, first: boolean) => CElement[] } = {};
-export const svgHooks: { totalLength?: (el: CElement) => number; pointAt?: (el: CElement, l: number) => { x: number; y: number } } = {};
+export const svgHooks: { geometry?: (el: CElement, what: 'box' | 'ctm' | 'screen') => unknown; totalLength?: (el: CElement) => number; pointAt?: (el: CElement, l: number) => { x: number; y: number } } = {};
 export const canvasHooks: { getContext?: (el: CElement, kind: string, opts: unknown) => unknown; resize?: (el: CElement) => void; toDataURL?: (el: CElement, type?: string, q?: number) => string } = {};
 function canvasSize(el: CElement, attr: 'width' | 'height', dflt: number): number {
   const v = parseInt(el.getAttribute(attr) ?? '', 10);
@@ -1031,3 +1044,5 @@ export class CDocument {
 }
 
 export const cdoc = new CDocument();
+/** The document an app gets from a drawn node: the page's own, whose methods know the drawn tree. (The test driver walks the drawn tree as a document of its own.) */
+const appDocument = (): Document => ((cdoc.documentElement.parentNode as unknown) === cdoc ? cdoc as unknown as Document : document);

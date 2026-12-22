@@ -8,6 +8,7 @@ import type { Root, RootOptions, HydrationOptions, Container } from 'react-dom/c
 import { version as reactVersion } from 'react';
 import { chooseRenderer, fellBack } from './runtime/config';
 import { holdListeners, releaseListeners } from './runtime/listeners';
+import { restoreAccessors } from './runtime/nodes';
 import type { Engine as EngineModule } from './engine-entry';
 
 export type { Root, RootOptions, HydrationOptions, Container };
@@ -36,6 +37,7 @@ function deferred(make: () => Promise<Root>): Root {
 const dom = (container: Container, make: (m: typeof import('react-dom/client')) => Root) => {
   void container;
   releaseListeners();
+  restoreAccessors();
   return loadDom().then(make);
 };
 

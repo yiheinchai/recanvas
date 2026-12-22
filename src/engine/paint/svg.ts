@@ -175,32 +175,82 @@ export function shapePath(el: CElement, vw: number, vh: number): Path2D | null {
   return null;
 }
 
-/** Approximate bbox (user units) of a shape. */
-export function bboxOf(el: CElement): { x: number; y: number; w: number; h: number } {
+interface Bounds { x: number; y: number; w: number; h: number }
+let ruler: Ctx | null = null;
+const measuring = () => (ruler ??= document.createElement('canvas').getContext('2d')! as unknown as Ctx);
+
+/** The box around what an element draws, in its own coordinates (before its transform); with the lines around shapes, or without. */
+export function bboxOf(el: CElement, vw = 0, vh = 0, lines = false): Bounds {
+  const cs = el.computed;
+  let b: Bounds = { x: 0, y: 0, w: 0, h: 0 };
   switch (el.localName) {
-    case 'circle': { const r = num(el, 'r'), cx = num(el, 'cx'), cy = num(el, 'cy'); return { x: cx - r, y: cy - r, w: 2 * r, h: 2 * r }; }
-    case 'ellipse': { const rx = num(el, 'rx'), ry = num(el, 'ry', 0, rx), cx = num(el, 'cx'), cy = num(el, 'cy'); return { x: cx - rx, y: cy - ry, w: 2 * rx, h: 2 * ry }; }
-    case 'rect': return { x: num(el, 'x'), y: num(el, 'y'), w: num(el, 'width'), h: num(el, 'height') };
-    case 'line': { const x1 = num(el, 'x1'), y1 = num(el, 'y1'), x2 = num(el, 'x2'), y2 = num(el, 'y2'); return { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) }; }
-    case 'polyline': case 'polygon': {
-      const pts = (el.getAttribute('points') ?? '').trim().split(/[\s,]+/).map(Number);
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (let i = 0; i + 1 < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]); }
-      return Number.isFinite(x0) ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : { x: 0, y: 0, w: 0, h: 0 };
-    }
-    case 'path': return pathBox(el.getAttribute('d') ?? '');
-    case 'g': case 'svg': {
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const c of el.childNodes) {
-        if (c.nodeType !== ELEMENT_NODE) continue;
-        const b = moved(bboxOf(c as CElement), parseSvgTransform((c as CElement).getAttribute('transform')));
-        if (!b.w && !b.h) continue;
-        x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
+    case 'circle': { const r = num(el, 'r', Math.hypot(vw, vh) / Math.SQRT2), cx = num(el, 'cx', vw), cy = num(el, 'cy', vh); b = { x: cx - r, y: cy - r, w: 2 * r, h: 2 * r }; break; }
+    case 'ellipse': { const rx = num(el, 'rx', vw), ry = num(el, 'ry', vh, rx), cx = num(el, 'cx', vw), cy = num(el, 'cy', vh); b = { x: cx - rx, y: cy - ry, w: 2 * rx, h: 2 * ry }; break; }
+    case 'rect': case 'foreignObject': b = { x: num(el, 'x', vw), y: num(el, 'y', vh), w: num(el, 'width', vw), h: num(el, 'height', vh) }; break;
+    case 'image': b = { x: num(el, 'x', vw), y: num(el, 'y', vh), w: num(el, 'width', vw), h: num(el, 'height', vh) }; return b;
+    case 'line': { const x1 = num(el, 'x1', vw), y1 = num(el, 'y1', vh), x2 = num(el, 'x2', vw), y2 = num(el, 'y2', vh); b = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) }; break; }
+    case 'polyline': case 'polygon': b = pathBox(`M${el.getAttribute('points') ?? ''}`); break;
+    case 'path': b = pathBox(el.getAttribute('d') ?? ''); break;
+    case 'text': case 'tspan': {
+      let text = el;
+      while (text.localName !== 'text' && text.parentNode) text = text.parentNode;
+      if (text.localName !== 'text' || !text.computed) return b;
+      const ctx = measuring(), parts: Bounds[] = [];
+      for (const { r, x, y, w } of placeText(ctx, text, null, vw, vh)) {
+        if (!r.text || !el.contains(r.el)) continue;
+        setFont(ctx, r);
+        const m = ctx.measureText(r.text);
+        parts.push({ x, y: y - m.fontBoundingBoxAscent, w, h: m.fontBoundingBoxAscent + m.fontBoundingBoxDescent });
       }
-      return Number.isFinite(x0) ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : { x: 0, y: 0, w: 0, h: 0 };
+      return around(parts);
+    }
+    case 'use': {
+      const t = hrefOf(el);
+      if (!t || t.contains(el)) return b;
+      b = t.localName === 'symbol' ? { x: 0, y: 0, w: num(el, 'width', vw, vw), h: num(el, 'height', vh, vh) } : moved(bboxOf(t, vw, vh, lines), ownMatrix(t));
+      return { ...b, x: b.x + num(el, 'x', vw), y: b.y + num(el, 'y', vh) };
+    }
+    case 'g': case 'svg': case 'a': case 'switch': case 'symbol': case 'marker': case 'clipPath': case 'mask': case 'defs': case 'pattern':
+      return around(childElements(el).filter(c => c.computed && c.computed.display !== 'none' && !HIDDEN.has(c.localName))
+        .map(c => moved(bboxOf(c, vw, vh, lines), c.localName === 'svg' ? innerMatrix(c, vw, vh) : ownMatrix(c))).filter(c => c.w || c.h));
+    default: return b;
+  }
+  if (lines && cs && cs.stroke !== 'none') { const k = strokeWidthOf(cs, vw, vh) / 2; b = { x: b.x - k, y: b.y - k, w: b.w + 2 * k, h: b.h + 2 * k }; }
+  return b;
+}
+function around(list: Bounds[]): Bounds {
+  if (!list.length) return { x: 0, y: 0, w: 0, h: 0 };
+  const x = Math.min(...list.map(b => b.x)), y = Math.min(...list.map(b => b.y));
+  return { x, y, w: Math.max(...list.map(b => b.x + b.w)) - x, h: Math.max(...list.map(b => b.y + b.h)) - y };
+}
+/** The transform of an element itself. */
+function ownMatrix(el: CElement): DOMMatrix | null {
+  return (el.computed && cssTransform(el, el.computed)) ?? parseSvgTransform(el.getAttribute('transform'));
+}
+/** From what an inner <svg> holds to what is around it. */
+function innerMatrix(el: CElement, vw: number, vh: number): DOMMatrix {
+  const at = new DOMMatrix().translate(num(el, 'x', vw), num(el, 'y', vh));
+  return at.multiply(viewBoxMatrix(el, num(el, 'width', vw, vw), num(el, 'height', vh, vh)));
+}
+/** From an element's coordinates to the pixels of the outer <svg>'s content box, which is w × h; with the size its percentages refer to. */
+export function matrixIn(el: CElement, root: CElement, w: number, h: number): { m: DOMMatrix; vw: number; vh: number } {
+  const path: CElement[] = [];
+  for (let n: CElement | null = el; n && n !== root; n = n.parentNode) path.unshift(n);
+  let m = viewBoxMatrix(root, w, h), vb = viewBoxOf(root), vw = vb ? vb[2] : w, vh = vb ? vb[3] : h;
+  for (const n of path) {
+    const own = ownMatrix(n);
+    if (own) m = m.multiply(own);
+    if (n.localName === 'svg') {
+      m = m.multiply(innerMatrix(n, vw, vh)); vb = viewBoxOf(n);
+      if (n !== el) [vw, vh] = vb ? [vb[2], vb[3]] : [num(n, 'width', vw, vw), num(n, 'height', vh, vh)];
     }
   }
-  return { x: 0, y: 0, w: 0, h: 0 };
+  return { m, vw, vh };
+}
+/** The box an element covers inside the outer <svg>'s content box, in pixels. */
+export function rectIn(el: CElement, root: CElement, w: number, h: number): Bounds {
+  const { m, vw, vh } = matrixIn(el, root, w, h);
+  return moved(bboxOf(el, vw, vh, true), m);
 }
 
 function moved(b: { x: number; y: number; w: number; h: number }, m: DOMMatrix | null) {
@@ -367,7 +417,7 @@ function paintNode(ctx: Ctx, el: CElement, vw: number, vh: number, inheritedOpac
   if (ctr) ctx.transform(ctr.a, ctr.b, ctr.c, ctr.d, ctr.e, ctr.f);
   else if (tr) ctx.transform(tr.a, tr.b, tr.c, tr.d, tr.e, tr.f);
   const clip = cs.clipPath !== 'none' ? urlId(cs.clipPath) : null;
-  if (clip) { const c = clipPathOf(clip, bboxOf(el), vw, vh); if (c) ctx.clip(c.path, c.rule); }
+  if (clip) { const c = clipPathOf(clip, bboxOf(el, vw, vh), vw, vh); if (c) ctx.clip(c.path, c.rule); }
   const mask = urlId(el.getAttribute('mask') ?? (cs.maskImage !== 'none' ? cs.maskImage : null)), m = mask ? findById(mask) : null;
   const filter = cs.filter !== 'none' && !/url\(/.test(cs.filter) ? cs.filter : null;
   const group = name === 'g' || name === 'svg' || name === 'a' || name === 'use' || name === 'switch';
@@ -377,7 +427,7 @@ function paintNode(ctx: Ctx, el: CElement, vw: number, vh: number, inheritedOpac
     l.setTransform(ctx.getTransform());
     paintContent(l, el, cs, vw, vh, 1, env, used);
     if (m?.localName === 'mask') {
-      const mc = newCanvas(ctx, layer.width, layer.height), c = mc.getContext('2d')! as Ctx, bb = bboxOf(el), was = masking;
+      const mc = newCanvas(ctx, layer.width, layer.height), c = mc.getContext('2d')! as Ctx, bb = bboxOf(el, vw, vh), was = masking;
       c.setTransform(ctx.getTransform());
       if (m.getAttribute('maskContentUnits') === 'objectBoundingBox') c.transform(bb.w, 0, 0, bb.h, bb.x, bb.y);
       masking = !/mask-type\s*:\s*alpha/.test(m.getAttribute('style') ?? '') && m.getAttribute('mask-type') !== 'alpha';
@@ -415,7 +465,7 @@ function paintContent(ctx: Ctx, el: CElement, cs: ComputedStyle, vw: number, vh:
     return;
   }
   if (cs.visibility === 'hidden') return;
-  if (name === 'text') { paintText(ctx, el, cs, vw, vh, opacity, used); return; }
+  if (name === 'text') { paintText(ctx, el, vw, vh, opacity, used); return; }
   if (name === 'foreignObject') return; // (painted with the HTML boxes: see the engine)
   if (name === 'image') {
     const href = el.getAttribute('href') ?? el.getAttribute('xlink:href');
@@ -487,11 +537,14 @@ function viewport(ctx: Ctx, el: CElement, x: number, y: number, w: number, h: nu
   ctx.translate(x, y);
   const m = viewBoxMatrix(el, w, h); ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
 }
-/** The length of a shape's outline, which only a real element tells. */
-function lengthOf(el: CElement, vw: number, vh: number): number {
+/** A real element with a shape's outline: it tells lengths and points along it. */
+export function outlineOf(el: CElement): SVGGeometryElement {
   const p = document.createElementNS('http://www.w3.org/2000/svg', el.localName) as SVGGeometryElement;
   for (const k of ['d', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'width', 'height', 'x1', 'y1', 'x2', 'y2', 'points']) { const v = el.getAttribute(k); if (v != null) p.setAttribute(k, v); }
-  try { return p.getTotalLength(); } catch { return Math.hypot(vw, vh); }
+  return p;
+}
+function lengthOf(el: CElement, vw: number, vh: number): number {
+  try { return outlineOf(el).getTotalLength(); } catch { return Math.hypot(vw, vh); }
 }
 
 function paintMarkers(ctx: Ctx, el: CElement, sw: number, vw: number, vh: number, opacity: number, env: PaintEnv) {
@@ -556,36 +609,46 @@ function runsOf(el: CElement, used: Used | null, vw: number, vh: number): Run[] 
   return out.filter(r => r.text || r.x != null || r.y != null || r.dy || r.dx);
 }
 
-function paintText(ctx: Ctx, el: CElement, cs: ComputedStyle, vw: number, vh: number, opacity: number, used: Used | null) {
-  const runs = runsOf(el, used, vw, vh);
-  void cs;
+/** Where each run of a text element goes. */
+function placeText(ctx: Ctx, el: CElement, used: Used | null, vw: number, vh: number): { r: Run; x: number; y: number; w: number }[] {
+  const runs = runsOf(el, used, vw, vh), out: { r: Run; x: number; y: number; w: number }[] = [];
   let x = 0, y = 0;
-  const set = (r: Run) => { ctx.font = svgFont(r.cs); ctx.fontKerning = 'normal'; ctx.letterSpacing = r.cs.letterSpacing ? `${r.cs.letterSpacing}px` : '0px'; ctx.wordSpacing = r.cs.wordSpacing ? `${r.cs.wordSpacing}px` : '0px'; };
-  ctx.textAlign = 'left';
   for (let i = 0; i < runs.length;) {
     // one stretch of text from a position to the next is anchored as a whole
     let j = i + 1;
     while (j < runs.length && runs[j].x == null) j++;
-    const widths = runs.slice(i, j).map(r => { set(r); return r.text ? ctx.measureText(r.text).width : 0; });
+    const widths = runs.slice(i, j).map(r => { setFont(ctx, r); return r.text ? ctx.measureText(r.text).width : 0; });
     if (runs[i].x != null) x = runs[i].x!;
     const total = widths.reduce((a, b, k) => a + b + (k ? runs[i + k].dx : 0), 0), anchor = runs[i].cs.textAnchor;
     x -= anchor === 'middle' ? total / 2 : anchor === 'end' ? total : 0;
     for (let k = i; k < j; k++) {
-      const r = runs[k], c = r.cs, db = c.dominantBaseline;
+      const r = runs[k];
       if (r.y != null) y = r.y;
       x += r.dx; y += r.dy;
-      if (r.text && c.visibility !== 'hidden') {
-        set(r);
-        ctx.textBaseline = db === 'middle' || db === 'central' ? 'middle' : db === 'hanging' || db === 'text-before-edge' ? 'hanging' : db === 'text-after-edge' || db === 'ideographic' ? 'ideographic' : 'alphabetic';
-        const o = r.el === el ? opacity : opacity * c.opacity;
-        const fill = paintServer(ctx, c.fill, el, c, o * c.fillOpacity), sw = strokeWidthOf(c, vw, vh);
-        if (fill?.style) { ctx.fillStyle = fill.style; ctx.fillText(r.text, x, y); }
-        const stroke = sw > 0 ? paintServer(ctx, c.stroke, el, c, o * c.strokeOpacity) : null;
-        if (stroke?.style) { ctx.strokeStyle = stroke.style; ctx.lineWidth = sw; ctx.strokeText(r.text, x, y); }
-      }
+      out.push({ r, x, y, w: widths[k - i] });
       x += widths[k - i];
     }
     i = j;
+  }
+  return out;
+}
+function setFont(ctx: Ctx, r: Run) {
+  const c = r.cs, db = c.dominantBaseline;
+  ctx.font = svgFont(c); ctx.fontKerning = 'normal'; ctx.letterSpacing = c.letterSpacing ? `${c.letterSpacing}px` : '0px'; ctx.wordSpacing = c.wordSpacing ? `${c.wordSpacing}px` : '0px';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = db === 'middle' || db === 'central' ? 'middle' : db === 'hanging' || db === 'text-before-edge' ? 'hanging' : db === 'text-after-edge' || db === 'ideographic' ? 'ideographic' : 'alphabetic';
+}
+
+function paintText(ctx: Ctx, el: CElement, vw: number, vh: number, opacity: number, used: Used | null) {
+  for (const { r, x, y } of placeText(ctx, el, used, vw, vh)) {
+    const c = r.cs;
+    if (!r.text || c.visibility === 'hidden') continue;
+    setFont(ctx, r);
+    const o = r.el === el ? opacity : opacity * c.opacity;
+    const fill = paintServer(ctx, c.fill, el, c, o * c.fillOpacity), sw = strokeWidthOf(c, vw, vh);
+    if (fill?.style) { ctx.fillStyle = fill.style; ctx.fillText(r.text, x, y); }
+    const stroke = sw > 0 ? paintServer(ctx, c.stroke, el, c, o * c.strokeOpacity) : null;
+    if (stroke?.style) { ctx.strokeStyle = stroke.style; ctx.lineWidth = sw; ctx.strokeText(r.text, x, y); }
   }
   ctx.textBaseline = 'alphabetic';
 }
@@ -615,34 +678,33 @@ export function hitSvg(el: CElement, px: number, py: number, w: number, h: numbe
   const vb = viewBoxOf(el);
   const vw = vb ? vb[2] : w, vh = vb ? vb[3] : h;
   let hit: CElement | null = null;
-  const walk = (n: CElement, mat: DOMMatrix) => {
-    for (const c of n.childNodes) {
-      if (c.nodeType !== ELEMENT_NODE) continue;
-      const e = c as CElement;
-      const cs = e.computed;
-      if (!cs || cs.display === 'none' || cs.pointerEvents === 'none') continue;
-      const t = parseSvgTransform(e.getAttribute('transform'));
-      const mm = t ? mat.multiply(t) : mat;
-      if (e.localName === 'g' || e.localName === 'a') { walk(e, mm); continue; }
+  const walk = (n: CElement, mat: DOMMatrix, vw: number, vh: number) => {
+    for (const e of childElements(n)) {
+      const cs = e.computed, name = e.localName;
+      if (!cs || cs.display === 'none' || HIDDEN.has(name)) continue;
+      const own = ownMatrix(e), mm = own ? mat.multiply(own) : mat;
+      if (name === 'g' || name === 'a' || name === 'switch') { walk(e, mm, vw, vh); continue; }
+      if (name === 'svg') { const vb = viewBoxOf(e); walk(e, mm.multiply(innerMatrix(e, vw, vh)), vb ? vb[2] : num(e, 'width', vw, vw), vb ? vb[3] : num(e, 'height', vh, vh)); continue; }
+      const pe = cs.pointerEvents as string;
+      if (pe === 'none' || (cs.visibility === 'hidden' && !/^(all|fill|stroke|painted)$/.test(pe))) continue;
+      const q = mm.inverse().transformPoint(new DOMPoint(px, py));
       const p = shapePath(e, vw, vh);
       if (!p) {
-        if (e.localName === 'text') {
-          const bb = { x: num(e, 'x'), y: num(e, 'y') };
-          const inv = mm.inverse(); const q = inv.transformPoint(new DOMPoint(px, py));
-          if (Math.abs(q.x - bb.x) < 30 && q.y <= bb.y + 3 && q.y >= bb.y - cs.fontSize) hit = e;
+        if (name === 'text' || name === 'image' || name === 'use') {
+          const parts = name === 'text' ? [...(e.querySelectorAll('tspan') as CElement[]).reverse(), e] : [e];
+          for (const t of parts) { const b = bboxOf(t, vw, vh); if (q.x >= b.x && q.x <= b.x + b.w && q.y >= b.y && q.y <= b.y + b.h) { hit = t; break; } }
         }
         continue;
       }
-      const inv = mm.inverse();
-      const q = inv.transformPoint(new DOMPoint(px, py));
-      const fillOk = cs.fill !== 'none' && ctx.isPointInPath(p, q.x, q.y);
+      const any = pe === 'all' || pe === 'bounding-box';
+      const fillOk = (any || /fill/i.test(pe) || (cs.fill !== 'none' && !/stroke/i.test(pe))) && ctx.isPointInPath(p, q.x, q.y);
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.lineWidth = Math.max(1, strokeWidthOf(cs, vw, vh));
-      const strokeOk = cs.stroke !== 'none' && ctx.isPointInStroke(p, q.x, q.y);
+      const strokeOk = (any || /stroke/i.test(pe) || (cs.stroke !== 'none' && !/fill/i.test(pe))) && ctx.isPointInStroke(p, q.x, q.y);
       ctx.restore();
       if (fillOk || strokeOk) hit = e;
     }
   };
-  walk(el, m);
+  walk(el, m, vw, vh);
   return hit;
 }

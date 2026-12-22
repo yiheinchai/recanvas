@@ -93,7 +93,29 @@ function containerStyle(real: Element): string | null {
   if (h.value) copy.setProperty('display', h.value, h.prio);
   return copy.cssText || null;
 }
-export function addContainer(real: Element): CElement { const v = twinFor(real); containers.add(real); return v; }
+export function addContainer(real: Element): CElement {
+  const v = twinFor(real);
+  containers.add(real);
+  look(real, v);
+  return v;
+}
+const looked = new WeakSet<Element>([document.body, document.documentElement]);
+function look(real: Element, v: CElement) {
+  if (looked.has(real) || deep.has(real)) return;
+  looked.add(real); showDrawn(real, v);
+}
+/** The counterpart of an element a portal renders into. */
+export function portalTwin(real: Element): CElement { const v = twinFor(real); look(real, v); return v; }
+/** Code that looks into a real element finds the drawn nodes in it (and what `more` gives after them). */
+export function showDrawn(real: Element, v: CElement, more: () => Node[] = () => []) {
+  const kids = () => [...v.childNodes, ...more()] as unknown as Node[], els = () => kids().filter(n => n.nodeType === ELEMENT_NODE);
+  const list = (l: Node[]) => Object.assign(l, { item: (i: number) => l[i] ?? null });
+  const get = {
+    childNodes: () => list(kids()), children: () => list(els()), childElementCount: () => els().length, firstChild: () => kids()[0] ?? null, lastChild: () => kids().at(-1) ?? null,
+    firstElementChild: () => els()[0] ?? null, lastElementChild: () => els().at(-1) ?? null,
+  };
+  for (const [k, f] of Object.entries(get)) Object.defineProperty(real, k, { configurable: true, get: f });
+}
 /** Take a container off the screen: what it holds (a loading message, server-rendered HTML) is now drawn. */
 export function hideContainer(real: Element) {
   if (hiddenBy.has(real)) return;
