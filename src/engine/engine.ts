@@ -1319,7 +1319,14 @@ export class Engine implements Host {
     if (!this.ready || (!this.htmlBox && !this.hasContent())) return; // (nothing to show yet)
     try { this.runFrame(t); } finally { this.at = null; }
   }
+  private held = false;
   private runFrame(t: number) {
+    // (a worker that is behind is not given more to do: the next picture is made once it answers)
+    const rc = this.comp.rc;
+    if (rc && rc.behind > 3 && !document.hidden) {
+      if (!this.held) { this.held = true; void rc.answer().then(() => { this.held = false; this.schedule(); }); }
+      return;
+    }
     this.inFrame = true;
     for (const f of this.beforePaint.splice(0)) f(t);
     // (a new page is brought up to date only as far as the screen shows: see `deferred`)

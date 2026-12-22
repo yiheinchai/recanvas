@@ -234,6 +234,10 @@ export class RasterClient implements ImageSink {
   }
   /** Frames sent and not yet drawn. */
   get pending() { return this.acked < this.posted || this.msg.jobs.length > 0; }
+  /** How many. */
+  get behind() { return this.acked < this.posted ? this.posted - this.acked : 0; }
+  /** Resolves when the worker answers next (or is let go). */
+  answer(): Promise<void> { return new Promise(r => this.waiters.push([this.acked + 1, r])); }
   /** Changes to the page's elements wait for pictures to be shown. */
   get unshown() { return this.shown.length > 0; }
   /** Resolves when everything sent so far has been drawn. */

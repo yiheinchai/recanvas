@@ -35337,7 +35337,19 @@ var Engine = class _Engine {
       this.at = null;
     }
   }
+  held = false;
   runFrame(t) {
+    const rc = this.comp.rc;
+    if (rc && rc.behind > 3 && !document.hidden) {
+      if (!this.held) {
+        this.held = true;
+        void rc.answer().then(() => {
+          this.held = false;
+          this.schedule();
+        });
+      }
+      return;
+    }
     this.inFrame = true;
     for (const f of this.beforePaint.splice(0)) f(t);
     this.ensureLayout();
@@ -41073,6 +41085,14 @@ var RasterClient = class _RasterClient {
   /** Frames sent and not yet drawn. */
   get pending() {
     return this.acked < this.posted || this.msg.jobs.length > 0;
+  }
+  /** How many. */
+  get behind() {
+    return this.acked < this.posted ? this.posted - this.acked : 0;
+  }
+  /** Resolves when the worker answers next (or is let go). */
+  answer() {
+    return new Promise((r) => this.waiters.push([this.acked + 1, r]));
   }
   /** Changes to the page's elements wait for pictures to be shown. */
   get unshown() {

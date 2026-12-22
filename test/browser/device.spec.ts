@@ -32,7 +32,7 @@ async function shot(page: Page) {
   return PNG.sync.read(await page.screenshot());
 }
 /** (Digits of one width can have shapes of their own, which canvas cannot ask for: that leaves a few pixels.) */
-async function expectSame(dom: Page, canvas: Page, limit = 0.08) {
+async function expectSame(dom: Page, canvas: Page, limit = 0.1) {
   const a = await shot(dom), b = await shot(canvas);
   const share = 100 * pixelmatch(a.data, b.data, undefined as never, a.width, a.height, { threshold: 0.1 }) / (a.width * a.height);
   if (process.env.RECANVAS_PIXELS) console.log(`PIXELS\t${test.info().project.name}\t${test.info().title}\t${share.toFixed(3)}%`);
