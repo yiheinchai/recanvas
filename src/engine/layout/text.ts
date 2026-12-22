@@ -303,9 +303,22 @@ export function luRound(v: number) { return Math.round(v * 64) / 64; }
 export function lineHeightPx(cs: ComputedStyle): number {
   const lh = cs.lineHeight;
   if (lh === 'normal') { const m = metrics(fontString(cs)); return m.ascent + m.descent + m.lineGap; }
-  if (typeof lh === 'number') return luRound(lh);
+  if (typeof lh === 'number') return roundsDown() ? lu(lh) : luRound(lh);
   // (a number times the font size is rounded down to 1/64 px, a length to the nearest)
-  return Math.floor(lh.num * cs.fontSize * 64 + 1e-6) / 64;
+  return lu(lh.num * (roundsDown() ? lu(cs.fontSize) : cs.fontSize));
+}
+let down: boolean | null = null;
+/** WebKit rounds a length down where Chrome takes the nearest, and the font size too before it multiplies it. */
+function roundsDown(): boolean {
+  if (down === null) {
+    const d = document.createElement('div');
+    d.style.cssText = 'all:initial;display:block;position:absolute;visibility:hidden;font:14.4px sans-serif;line-height:1.7';
+    d.textContent = 'a';
+    viewRoot().append(d);
+    down = d.getBoundingClientRect().height * 64 < 1565.5;
+    d.remove();
+  }
+  return down;
 }
 
 export function applyTextTransform(t: string, tt: string): string {

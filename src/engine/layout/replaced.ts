@@ -1,7 +1,7 @@
 // Replaced elements: img, svg, canvas, form controls, iframe, video.
 
 import { Box } from './box';
-import { type Space, resolveWidth, resolveHeight, clampW, clampH, bpW, bpH, lt, luCeil } from './layout';
+import { type Space, clampIntrinsic, resolveWidth, resolveHeight, clampW, clampH, bpW, bpH, lt, luCeil } from './layout';
 import { fontString, metrics, measure, lineHeightPx, textGen, halfLeading } from './text';
 import { viewRoot } from '../host';
 import { controlParts } from '../css/sheet';
@@ -92,6 +92,19 @@ function controlContentSize(b: Box): { w: number; h: number } {
   return measuredControl(el, s, font);
 }
 
+/** Min and max sizes keep the ratio of a picture that has neither a width nor a height (CSS 2.1, 10.4). */
+function keepRatio(b: Box, w: number, h: number, ratio: number, limit: (w: number) => number, cbH: number | null): [number, number] {
+  const pw = bpW(b), ph = bpH(b);
+  if (w <= pw || h <= ph) return [w, h];
+  const lw = limit(w), lh = clampH(b, h, cbH);
+  const byW = (): [number, number] => [lw, clampH(b, (lw - pw) / ratio + ph, cbH)], byH = (): [number, number] => [limit((lh - ph) * ratio + pw), lh];
+  if (lw !== w && lh !== h) {
+    if ((lw < w) !== (lh < h)) return [lw, lh];
+    return ((lw - pw) / (w - pw) <= (lh - ph) / (h - ph)) === lw < w ? byW() : byH();
+  }
+  return lw !== w ? byW() : lh !== h ? byH() : [w, h];
+}
+
 export function replacedIntrinsic(b: Box): { min: number; max: number } {
   const el = b.el!;
   const s = b.style;
@@ -103,7 +116,9 @@ export function replacedIntrinsic(b: Box): { min: number; max: number } {
   const iz = intrinsicSize(b);
   let w = iz.w;
   const h = resolveHeight(b, s.height, null);
-  if (w == null && h != null && iz.ratio) w = (h - bpH(b)) * iz.ratio;
+  const ratio = s.aspectRatio != null && !(s.aspectAuto && iz.ratio) ? s.aspectRatio : iz.ratio;
+  if (h != null && ratio) w = (clampH(b, h, null) - bpH(b)) * ratio;
+  else if (w != null && ratio && iz.h != null) w = keepRatio(b, w + bpW(b), iz.h + bpH(b), ratio, v => clampIntrinsic(b, v), null)[0] - bpW(b);
   if (w == null) w = el.localName === 'svg' ? 300 : 0;
   // percentage max-width makes min-content contribution zero for replaced elements
   const pctMax = typeof s.maxWidth === 'object' && s.maxWidth && 'pct' in s.maxWidth && s.maxWidth.pct > 0;
@@ -131,17 +146,17 @@ export function layoutReplaced(b: Box, space: Space) {
     if (w == null && h == null) {
       if (iz.w != null) w = iz.w + bpW(b);
       else if (ratio && iz.h != null) w = iz.h * ratio + bpW(b);
-      else if (ratio && b.outer === 'block') w = cbW - b.ml - b.mr;
+      else if (ratio) w = cbW - b.ml - b.mr;
       else w = (el.localName === 'svg' ? 300 : 0) + bpW(b);
-      w = clampW(b, w, cbW);
-      if (iz.h != null && iz.w != null && ratio && w !== iz.w + bpW(b)) h = (w - bpW(b)) / ratio + bpH(b);
-      else if (iz.h != null) h = iz.h + bpH(b);
-      else if (ratio) h = (w - bpW(b)) / ratio + bpH(b);
+      if (iz.h != null && !(iz.w == null && ratio)) h = iz.h + bpH(b);
+      else if (ratio) h = Math.max(0, w - bpW(b)) / ratio + bpH(b);
       else h = (el.localName === 'svg' ? 150 : 0) + bpH(b);
+      if (ratio) [w, h] = keepRatio(b, w, h, ratio, v => clampW(b, v, cbW), space.cbH);
     } else if (w == null) {
-      w = ratio ? (h! - bpH(b)) * ratio + bpW(b) : (iz.w ?? (el.localName === 'svg' ? 300 : 0)) + bpW(b);
+      w = ratio ? (clampH(b, h!, space.cbH) - bpH(b)) * ratio + bpW(b) : (iz.w ?? (el.localName === 'svg' ? 300 : 0)) + bpW(b);
     } else if (h == null) {
-      h = ratio ? (w - bpW(b)) / ratio + bpH(b) : (iz.h ?? (el.localName === 'svg' ? 150 : 0)) + bpH(b);
+      const cw = space.forcedW == null ? clampW(b, w, cbW) : w;
+      h = ratio ? (cw - bpW(b)) / ratio + bpH(b) : (iz.h ?? (el.localName === 'svg' ? 150 : 0)) + bpH(b);
     }
   }
   if (space.forcedW == null) w = clampW(b, w!, cbW);

@@ -189,7 +189,7 @@ export function contentMin(box: Box): number {
   const w = box.style.width;
   return typeof w === 'number' || (typeof w === 'object' && w && 'px' in w && w.pct === 0) ? contentSizes(box, bpW(box)).mn : box.minContent;
 }
-function clampIntrinsic(box: Box, w: number) {
+export function clampIntrinsic(box: Box, w: number) {
   const s = box.style;
   if (typeof s.maxWidth === 'number') w = Math.min(w, resolveWidth(box, s.maxWidth, 0)!);
   if (typeof s.minWidth === 'number') w = Math.max(w, resolveWidth(box, s.minWidth, 0)!);

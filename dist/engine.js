@@ -24794,6 +24794,9 @@ function measureNow(font, text, letterSpacing) {
   mWs = null;
   return mctx.measureText(text).width;
 }
+function lu(v) {
+  return Math.floor(v * 64 + 1e-6) / 64;
+}
 function luRound(v) {
   return Math.round(v * 64) / 64;
 }
@@ -24803,8 +24806,20 @@ function lineHeightPx(cs) {
     const m = metrics(fontString(cs));
     return m.ascent + m.descent + m.lineGap;
   }
-  if (typeof lh === "number") return luRound(lh);
-  return Math.floor(lh.num * cs.fontSize * 64 + 1e-6) / 64;
+  if (typeof lh === "number") return roundsDown() ? lu(lh) : luRound(lh);
+  return lu(lh.num * (roundsDown() ? lu(cs.fontSize) : cs.fontSize));
+}
+var down = null;
+function roundsDown() {
+  if (down === null) {
+    const d = document.createElement("div");
+    d.style.cssText = "all:initial;display:block;position:absolute;visibility:hidden;font:14.4px sans-serif;line-height:1.7";
+    d.textContent = "a";
+    viewRoot().append(d);
+    down = d.getBoundingClientRect().height * 64 < 1565.5;
+    d.remove();
+  }
+  return down;
 }
 function applyTextTransform(t, tt) {
   switch (tt) {
@@ -26760,6 +26775,17 @@ function controlContentSize(b) {
   if (/^(submit|reset|button)$/.test(t)) return { w: luCeil(measure(font, el.getAttribute("value") ?? (t === "submit" ? "Submit" : t === "reset" ? "Reset" : ""), s.letterSpacing)), h: lh };
   return measuredControl(el, s, font);
 }
+function keepRatio(b, w, h, ratio, limit, cbH) {
+  const pw = bpW(b), ph = bpH(b);
+  if (w <= pw || h <= ph) return [w, h];
+  const lw = limit(w), lh = clampH(b, h, cbH);
+  const byW = () => [lw, clampH(b, (lw - pw) / ratio + ph, cbH)], byH = () => [limit((lh - ph) * ratio + pw), lh];
+  if (lw !== w && lh !== h) {
+    if (lw < w !== lh < h) return [lw, lh];
+    return (lw - pw) / (w - pw) <= (lh - ph) / (h - ph) === lw < w ? byW() : byH();
+  }
+  return lw !== w ? byW() : lh !== h ? byH() : [w, h];
+}
 function replacedIntrinsic(b) {
   const el = b.el;
   const s = b.style;
@@ -26771,7 +26797,9 @@ function replacedIntrinsic(b) {
   const iz = intrinsicSize(b);
   let w = iz.w;
   const h = resolveHeight(b, s.height, null);
-  if (w == null && h != null && iz.ratio) w = (h - bpH(b)) * iz.ratio;
+  const ratio = s.aspectRatio != null && !(s.aspectAuto && iz.ratio) ? s.aspectRatio : iz.ratio;
+  if (h != null && ratio) w = (clampH(b, h, null) - bpH(b)) * ratio;
+  else if (w != null && ratio && iz.h != null) w = keepRatio(b, w + bpW(b), iz.h + bpH(b), ratio, (v) => clampIntrinsic(b, v), null)[0] - bpW(b);
   if (w == null) w = el.localName === "svg" ? 300 : 0;
   const pctMax = typeof s.maxWidth === "object" && s.maxWidth && "pct" in s.maxWidth && s.maxWidth.pct > 0;
   const total = w + bpW(b);
@@ -26797,17 +26825,17 @@ function layoutReplaced(b, space) {
     if (w == null && h == null) {
       if (iz.w != null) w = iz.w + bpW(b);
       else if (ratio && iz.h != null) w = iz.h * ratio + bpW(b);
-      else if (ratio && b.outer === "block") w = cbW - b.ml - b.mr;
+      else if (ratio) w = cbW - b.ml - b.mr;
       else w = (el.localName === "svg" ? 300 : 0) + bpW(b);
-      w = clampW(b, w, cbW);
-      if (iz.h != null && iz.w != null && ratio && w !== iz.w + bpW(b)) h = (w - bpW(b)) / ratio + bpH(b);
-      else if (iz.h != null) h = iz.h + bpH(b);
-      else if (ratio) h = (w - bpW(b)) / ratio + bpH(b);
+      if (iz.h != null && !(iz.w == null && ratio)) h = iz.h + bpH(b);
+      else if (ratio) h = Math.max(0, w - bpW(b)) / ratio + bpH(b);
       else h = (el.localName === "svg" ? 150 : 0) + bpH(b);
+      if (ratio) [w, h] = keepRatio(b, w, h, ratio, (v) => clampW(b, v, cbW), space.cbH);
     } else if (w == null) {
-      w = ratio ? (h - bpH(b)) * ratio + bpW(b) : (iz.w ?? (el.localName === "svg" ? 300 : 0)) + bpW(b);
+      w = ratio ? (clampH(b, h, space.cbH) - bpH(b)) * ratio + bpW(b) : (iz.w ?? (el.localName === "svg" ? 300 : 0)) + bpW(b);
     } else if (h == null) {
-      h = ratio ? (w - bpW(b)) / ratio + bpH(b) : (iz.h ?? (el.localName === "svg" ? 150 : 0)) + bpH(b);
+      const cw = space.forcedW == null ? clampW(b, w, cbW) : w;
+      h = ratio ? (cw - bpW(b)) / ratio + bpH(b) : (iz.h ?? (el.localName === "svg" ? 150 : 0)) + bpH(b);
     }
   }
   if (space.forcedW == null) w = clampW(b, w, cbW);
