@@ -60,6 +60,21 @@ test('a font that arrives after its text was drawn in another', async ({ browser
   await expectSame(dom, canvas);
   await dom.close(); await canvas.close();
 });
+test('a font that is ready in the worker only after the text that needs it', async ({ browser }) => {
+  const late = (p: Page) => p.addInitScript(() => {
+    const post = Worker.prototype.postMessage as (this: Worker, m: unknown, t?: Transferable[]) => void;
+    Worker.prototype.postMessage = function (this: Worker, m: { t: string; faces?: string[] }, t: Transferable[] = []) {
+      if (m.t === 'face') { setTimeout(() => post.call(this, m, t), 400); return; }
+      if (m.faces) delete m.faces;
+      post.call(this, m, t);
+    } as Worker['postMessage'];
+  });
+  const dom = await open(browser, 'dom'), canvas = await open(browser, 'canvas', late);
+  await canvas.waitForTimeout(1500);
+  expect(await inWorker(canvas)).toBe(true);
+  await expectSame(dom, canvas);
+  await dom.close(); await canvas.close();
+});
 test('a font no worker can have: the page draws the text itself', async ({ browser }) => {
   const q = `&own=${encodeURIComponent('https://fonts.example/sample.woff2')}`;
   // (the style sheet has no such font this time)

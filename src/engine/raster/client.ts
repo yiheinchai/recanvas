@@ -4,7 +4,7 @@
 // (transferControlToOffscreen) is presented on the worker's own schedule, which browsers throttle (a frame can take
 // hundreds of milliseconds to appear, or seconds while some of those canvases are hidden).
 
-import { SurfKind, faceKey, sameWidth, type AckMsg, type DiffersMsg, type FaceMsg, type FrameMsg, type Job } from './ops';
+import { SurfKind, faceKey, sameWidth, unq, type AckMsg, type DiffersMsg, type FaceMsg, type FrameMsg, type Job } from './ops';
 
 /** How long an answer may take before the page draws by itself, ms (fonts may take the worker a few seconds). */
 const PATIENCE = 8000;
@@ -12,6 +12,13 @@ import { faceData, loadedFaces, readFonts } from './fonts';
 import { measure, measureNow } from '../layout/text';
 import workerSource from 'inline-worker:./raster.worker.ts';
 import { newId, nextRecFrame, setImageSink, type ImageSink } from './record';
+
+const withLimit = (p: Promise<unknown>, ms: number) => Promise.race([p.catch(() => 0), new Promise(r => setTimeout(r, ms))]);
+/** A font of the page's own style sheets or scripts is one of those in `font`. */
+function usesFace(font: string): boolean {
+  try { for (const f of document.fonts as unknown as Iterable<FontFace>) if (font.includes(unq(f.family))) return true; } catch { /* no font set */ }
+  return false;
+}
 
 export class RasterClient implements ImageSink {
   private worker: Worker;
@@ -44,6 +51,7 @@ export class RasterClient implements ImageSink {
         if (v) v.transferFromImageBitmap(bm); else bm.close();
       }
       this.acked = Math.max(this.acked, e.data.n);
+      this.tries = 0;
       while (this.copies.length && this.copies[0][0] <= this.acked) this.copies.shift()![1].close();
       this.watch(true);
       if (e.data.failed) this.fail();
@@ -68,7 +76,8 @@ export class RasterClient implements ImageSink {
       } else w = new Worker(from);
     } catch { return null; }
     const ok = await new Promise<boolean>(res => {
-      const t = setTimeout(() => res(false), 3000);
+      // (this thread may be busy while the app starts, with the answer waiting behind the timer)
+      let t = setTimeout(() => { t = setTimeout(() => res(false), 500); }, 3000);
       w.onmessage = (e: MessageEvent<{ t: string; ok: boolean }>) => { if (e.data.t === 'caps') { clearTimeout(t); res(e.data.ok); } };
       w.onerror = () => { clearTimeout(t); res(false); };
       w.postMessage({ t: 'caps' });
@@ -172,8 +181,33 @@ export class RasterClient implements ImageSink {
   private differs(m: DiffersMsg) {
     const { check: [font, t, ls], width } = m;
     this.unlike = m;
-    if (sameWidth(measureNow(font, t, ls), width)) { this.onStale?.(); this.worker.postMessage({ t: 'go' }); }
-    else this.onUnlike?.();
+    if (sameWidth(measureNow(font, t, ls), width)) { this.tries = 0; this.onStale?.(); this.worker.postMessage({ t: 'go' }); return; }
+    // a web font may be there on one side and not yet on the other (a font that has just loaded is not used at once
+    // everywhere): ask again before giving up
+    const wait = [20, 80, 250, 600, 1200][this.tries];
+    if (wait === undefined || !usesFace(font) || this.lacks.some(f => font.includes(f))) { this.onUnlike?.(); return; }
+    this.tries++;
+    void withLimit(document.fonts.load(font, t), 1000).then(() => setTimeout(() => {
+      if (this.gone) return;
+      this.sendFaces();
+      this.worker.postMessage({ t: 'go', again: true });
+    }, wait));
+  }
+  /** Families the worker cannot have. */
+  private lacks: string[] = [];
+  /** How often the same text was compared again. */
+  private tries = 0;
+  /** The faces loaded since the last time, for the worker; their keys. */
+  private sendFaces(): string[] {
+    const keys: string[] = [];
+    for (const d of loadedFaces()) {
+      const key = faceKey(d);
+      if (this.sent.has(key)) continue;
+      this.sent.add(key);
+      keys.push(key);
+      void faceData(d).catch(() => null).then(src => { if (src == null) this.lacks.push(unq(d.family)); this.worker.postMessage({ t: 'face', key, desc: d, src } satisfies FaceMsg, src instanceof ArrayBuffer ? [src] : []); });
+    }
+    return keys;
   }
 
   private copies: [number, ImageBitmap][] = [];
@@ -216,13 +250,8 @@ export class RasterClient implements ImageSink {
     }
     if (this.facesDirty) {
       this.facesDirty = false;
-      for (const d of loadedFaces()) {
-        const key = faceKey(d);
-        if (this.sent.has(key)) continue;
-        this.sent.add(key);
-        (m.faces ??= []).push(key);
-        void faceData(d).catch(() => null).then(src => this.worker.postMessage({ t: 'face', key, desc: d, src } satisfies FaceMsg, src instanceof ArrayBuffer ? [src] : []));
-      }
+      const keys = this.sendFaces();
+      if (keys.length) (m.faces ??= []).push(...keys);
     }
     if (this.freed.length) m.free = this.freed.splice(0);
     m.n = ++this.posted;

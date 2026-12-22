@@ -60,17 +60,19 @@ function fontNow(font: string): string {
   return n;
 }
 let measuring: Ctx | null = null;
-let goOn: (() => void) | null = null;
+let goOn: ((again: boolean) => void) | null = null;
 /** Draw text only in the fonts the page measured it in: whatever makes them differ (a font this worker could not get, a
  * system font that workers do not have), the page is told, and either goes on or takes over the drawing. */
 async function verify(checks: TextCheck[]) {
   const x = (measuring ??= new OffscreenCanvas(1, 1).getContext('2d')!);
-  for (const c of checks) {
+  for (let i = 0; i < checks.length; i++) {
+    const c = checks[i];
     x.font = fontNow(c[0]); x.fontKerning = 'normal'; x.letterSpacing = `${c[2]}px`;
     const width = x.measureText(c[1]).width;
     if (sameWidth(width, c[3])) continue;
     scope.postMessage({ t: 'differs', check: c, width } satisfies DiffersMsg);
-    await new Promise<void>(r => { goOn = r; });
+    // (`again`: a font was not ready on one of the sides)
+    if (await new Promise<boolean>(r => { goOn = r; })) i--;
   }
 }
 
@@ -436,10 +438,10 @@ async function pump() {
 }
 
 scope.onmessage = (e: MessageEvent) => {
-  const m = e.data as FrameMsg | FaceMsg | { t: 'caps' } | { t: 'go' };
+  const m = e.data as FrameMsg | FaceMsg | { t: 'caps' } | { t: 'go'; again?: boolean };
   if (m.t === 'caps') { scope.postMessage({ t: 'caps', ok }); return; }
   if (m.t === 'face') { void addFace(m); return; }
-  if (m.t === 'go') { const g = goOn; goOn = null; g?.(); return; }
+  if (m.t === 'go') { const g = goOn; goOn = null; g?.(!!m.again); return; }
   pending.push(m);
   void pump();
 };

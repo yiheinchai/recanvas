@@ -247,19 +247,57 @@ function sizeTracks(tracks: TrackSize[], avail: number | null, gapPx: number, it
     else if (mx.k === 'min-content') limit[i] = Math.max(limit[i], contrib(it, 'min'));
     else if (mx.k === 'fit') limit[i] = Math.max(limit[i], Math.min(contrib(it, 'max'), mx.limit(basis)));
   }
-  // spanning items: distribute extra to non-fixed tracks evenly
-  for (const it of items) {
-    if (span(it) === 1) continue;
-    const s0 = pos(it), s1 = Math.min(n, s0 + span(it));
-    let idx = [...Array(Math.max(0, s1 - s0))].map((_, k) => s0 + k).filter(i => tracks[i].k !== 'fixed' && !(tracks[i].k === 'fr' && minOf(tracks[i]).k === 'fixed'));
-    if (!idx.length) continue;
-    const fr = idx.filter(i => tracks[i].k === 'fr');
-    if (fr.length) idx = fr;
-    const max = contrib(it, 'max') - gapPx * (s1 - s0 - 1), grow = idx.filter(i => limit[i] !== Infinity);
-    if (grow.length && !fr.length) { let has = 0; for (let i = s0; i < s1; i++) has += Math.max(limit[i], base[i]); if (max > has) for (const i of grow) limit[i] = Math.max(limit[i], base[i]) + (max - has) / grow.length; }
-    const have = [...Array(s1 - s0)].reduce((a, _, k) => a + base[s0 + k], 0) + gapPx * (s1 - s0 - 1);
-    const need = contrib(it, idx.some(i => minOf(tracks[i]).k === 'auto') ? 'auto' : 'min') - have;
-    if (need > 0) for (const i of idx) base[i] += need / idx.length;
+  // items over several tracks, those over fewer first, and those over a flexible track last (they grow only those)
+  const over = items.filter(it => span(it) > 1).map(it => {
+    const s0 = pos(it), idx: number[] = [];
+    for (let i = s0; i < Math.min(n, s0 + span(it)); i++) idx.push(i);
+    return { it, idx, flex: idx.some(i => tracks[i].k === 'fr'), gaps: gapPx * (idx.length - 1) };
+  }).filter(o => o.idx.length).sort((a, b) => Number(a.flex) - Number(b.flex) || (a.flex ? 0 : span(a.it) - span(b.it)));
+  const intrinsic = (t: { k: string }) => t.k === 'auto' || t.k === 'min-content' || t.k === 'max-content' || t.k === 'fit';
+  /** Shares `room` out equally to `idx`, none of them above `most`, then to `more`; into `plan`, which keeps the largest. */
+  const share = (plan: number[], room: number, idx: number[], from: number[], most: (i: number) => number, more: number[]) => {
+    if (room <= 1e-6 || !idx.length) return;
+    const add = new Map<number, number>(idx.map(i => [i, 0]));
+    let left = [...idx];
+    while (room > 1e-6 && left.length) {
+      const each = room / left.length;
+      let used = 0;
+      left = left.filter(i => { const can = most(i) - from[i] - add.get(i)!, a = Math.max(0, Math.min(each, can)); add.set(i, add.get(i)! + a); used += a; return can > each; });
+      room -= used;
+    }
+    if (room > 1e-6) for (const i of more) add.set(i, (add.get(i) ?? 0) + room / more.length);
+    for (const [i, a] of add) plan[i] = Math.max(plan[i], a);
+  };
+  for (let a = 0, b; a < over.length; a = b) {
+    for (b = a + 1; b < over.length && over[b].flex === over[a].flex && (over[a].flex || span(over[b].it) === span(over[a].it));) b++;
+    const group = over.slice(a, b), sum = (o: typeof over[0], of: (i: number) => number) => o.idx.reduce((x, i) => x + of(i), 0) + o.gaps;
+    const cap = (i: number) => limit[i] < 0 ? Infinity : limit[i];
+    // (which tracks grow, and by which size of the items)
+    const steps: [Contribution, (k: string) => boolean][] = [['auto', k => k === 'auto' || k === 'min-content' || k === 'max-content'], ['min', k => k === 'min-content' || k === 'max-content'], ['max', k => k === 'max-content']];
+    for (const [kind, takes] of steps) {
+      const plan = new Array(n).fill(0);
+      for (const o of group) {
+        const idx = o.idx.filter(i => takes(minOf(tracks[i]).k) && (!o.flex || tracks[i].k === 'fr'));
+        if (!idx.length) continue;
+        const grow = idx.filter(i => tracks[i].k === 'fr' || (kind === 'max' ? ['auto', 'max-content'].includes(maxOf(tracks[i]).k) : intrinsic(maxOf(tracks[i]))));
+        share(plan, contrib(o.it, kind) - sum(o, i => base[i]), idx, base, cap, grow.length ? grow : idx);
+      }
+      for (let i = 0; i < n; i++) if (plan[i]) { base[i] += plan[i]; if (limit[i] >= 0 && limit[i] < base[i]) limit[i] = base[i]; }
+    }
+    if (over[a].flex) continue;
+    const free = new Set([...Array(n).keys()].filter(i => limit[i] < 0));
+    for (const kind of ['min', 'max'] as const) {
+      const plan = new Array(n).fill(0), now = (i: number) => limit[i] < 0 ? base[i] : limit[i];
+      const from = limit.map((_, i) => now(i));
+      for (const o of group) {
+        const idx = o.idx.filter(i => { const m = maxOf(tracks[i]); return kind === 'min' ? intrinsic(m) : m.k === 'auto' || m.k === 'max-content' || m.k === 'fit'; });
+        share(plan, contrib(o.it, kind) - sum(o, now), idx, from, i => limit[i] < 0 || (kind === 'max' && free.has(i)) ? Infinity : limit[i], idx);
+      }
+      for (let i = 0; i < n; i++) if (plan[i]) {
+        limit[i] = from[i] + plan[i];
+        const m = maxOf(tracks[i]); if (m.k === 'fit') limit[i] = Math.max(from[i], Math.min(limit[i], m.limit(basis)));
+      } else if (limit[i] < 0 && over.slice(a, b).some(o => o.idx.includes(i))) limit[i] = base[i];
+    }
   }
   for (let i = 0; i < n; i++) { if (limit[i] < 0) limit[i] = base[i]; if (limit[i] < base[i]) limit[i] = base[i]; }
   const sizes = [...base];
