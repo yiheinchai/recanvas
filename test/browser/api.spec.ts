@@ -63,3 +63,17 @@ test('elements a library makes itself are put before one another', async ({ page
   });
   expect(got).toEqual({ sorted: true, inside: true, order: true, gone: true });
 });
+test('the rows and cells of a table', async ({ page, log }) => {
+  await log();
+  const got = await page.evaluate(() => {
+    const at = document.querySelector('h1, h2')!.parentElement!;
+    at.insertAdjacentHTML('beforeend', '<table id="t"><caption>c</caption><thead><tr><th>h</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr><tr><td>3</td></tr></tbody></table>');
+    const t = document.getElementById('t') as HTMLTableElement;
+    const r = t.insertRow(); r.insertCell().textContent = 'new'; r.insertCell(0).textContent = 'first';
+    const out = [[...t.rows].map(r => [...r.cells].map(c => c.textContent)), t.rows.length, t.rows[2].rowIndex, t.rows[2].sectionRowIndex, t.rows[1].cells[1].cellIndex, t.tBodies.length, t.tHead?.rows.length, t.tFoot, t.caption?.textContent, t.tBodies[0].rows.item(0)?.cells.length];
+    t.deleteRow(1); out.push(t.rows.length);
+    t.remove();
+    return JSON.stringify(out);
+  });
+  expect(got).toBe(JSON.stringify([[['h'], ['1', '2'], ['3'], ['first', 'new']], 4, 2, 1, 1, 1, 1, null, 'c', 2, 3]));
+});

@@ -52,6 +52,8 @@ await Promise.all([
   // the engine holds React's reconciler, whose development build is large and slow: production pages do not get it
   ...['development', 'production'].map(mode => out('src/engine-entry.ts', mode === 'production' ? 'engine.production.js' : 'engine.js',
     { plugins: [inlineWorker, reactForCjs, shared], define: { 'process.env.NODE_ENV': JSON.stringify(mode) }, minify: mode === 'production' && !process.argv.includes('--readable'), banner: { js: NOTICE } })),
+  // the worker as a file of its own, for pages that cannot start one from a blob (see the `worker` option)
+  build({ entryPoints: ['src/engine/raster/raster.worker.ts'], bundle: true, minify: true, format: 'iife', target: 'es2022', legalComments: 'none', absWorkingDir: root, outfile: path.join(dist, 'worker.js') }),
   ...['vite', 'playwright'].filter(f => existsSync(path.join(root, `src/${f}.ts`))).map(f => build({ ...common, platform: 'node', packages: 'external', entryPoints: [`src/${f}.ts`], outfile: path.join(dist, `${f}.js`), loader: { '.js': 'text' } })),
 ]);
 const client = path.join(dist, 'client.js');

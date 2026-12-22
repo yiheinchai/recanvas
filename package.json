@@ -42,6 +42,7 @@
       "types": "./dist/playwright.d.ts",
       "default": "./dist/playwright.js"
     },
+    "./worker": "./dist/worker.js",
     "./package.json": "./package.json"
   },
   "scripts": {

@@ -954,6 +954,32 @@ for (const [prop, attr, kind, dflt] of REFLECT) {
     set(this: CElement, v: unknown) { if (kind === 'b') { if (prop === 'draggable') this.setAttribute(attr, String(!!v)); else this.toggleAttribute(attr, !!v); } else this.setAttribute(attr, v); },
   });
 }
+// ---- the parts of a table ----
+{
+  type T = CElement;
+  const SECTION = new Set(['thead', 'tbody', 'tfoot']);
+  const kids = (e: T, ...names: string[]) => (e.childNodes as CNode[]).filter(c => c.nodeType === ELEMENT_NODE && names.includes((c as T).localName)) as T[];
+  const list = (l: T[]) => Object.assign(l, { item: (i: number) => l[i] ?? null });
+  const rows = (t: T): T[] => (SECTION.has(t.localName) ? kids(t, 'tr') : [...kids(t, 'thead').flatMap(rows), ...(t.childNodes as CNode[]).flatMap(c => ((c as T).localName === 'tr' ? [c as T] : (c as T).localName === 'tbody' ? rows(c as T) : [])), ...kids(t, 'tfoot').flatMap(rows)]);
+  const table = (e: T) => e.closest('table') as T | null;
+  const index = (l: T[], i: number, end: number) => { if (i < -1 || i > end) throw new DOMException(`The index ${i} is outside the range [-1, ${end}].`, 'IndexSizeError'); return i === -1 ? null : l[i] ?? null; };
+  const P = CElement.prototype, was = Object.getOwnPropertyDescriptor(P, 'rows')!;
+  const get = (k: string, f: (this: T) => unknown, set?: (this: T, v: unknown) => void) => Object.defineProperty(P, k, { configurable: true, get: f, set });
+  get('rows', function () { return this.localName === 'table' || SECTION.has(this.localName) ? list(rows(this)) : was.get!.call(this); }, was.set);
+  get('cells', function () { return this.localName === 'tr' ? list(kids(this, 'td', 'th')) : undefined; });
+  get('tBodies', function () { return this.localName === 'table' ? list(kids(this, 'tbody')) : undefined; });
+  for (const [k, tag] of [['tHead', 'thead'], ['tFoot', 'tfoot'], ['caption', 'caption']]) get(k, function () { return this.localName === 'table' ? kids(this, tag)[0] ?? null : undefined; });
+  get('cellIndex', function () { return this.localName !== 'td' && this.localName !== 'th' ? undefined : this.parentNode ? kids(this.parentNode as T, 'td', 'th').indexOf(this) : -1; });
+  get('rowIndex', function () { const t = this.localName === 'tr' && table(this); return t ? rows(t).indexOf(this) : this.localName === 'tr' ? -1 : undefined; });
+  get('sectionRowIndex', function () { return this.localName !== 'tr' ? undefined : this.parentNode ? kids(this.parentNode as T, 'tr').indexOf(this) : -1; });
+  const add = (into: T, tag: string, l: T[], i: number) => { const e = new CElement(tag, HTML_NS), at = index(l, i, l.length); if (at) at.parentNode!.insertBefore(e, at); else into.appendChild(e); return e; };
+  Object.assign(P, {
+    insertRow(this: T, i = -1) { const l = rows(this); return add(SECTION.has(this.localName) ? this : l.at(-1)?.parentNode as T ?? kids(this, 'tbody').at(-1) ?? this.appendChild(new CElement('tbody', HTML_NS)), 'tr', l, i); },
+    deleteRow(this: T, i: number) { const l = rows(this); (i === -1 ? l.at(-1) : index(l, i, l.length - 1))?.remove(); },
+    insertCell(this: T, i = -1) { return add(this, 'td', kids(this, 'td', 'th'), i); },
+    deleteCell(this: T, i: number) { const l = kids(this, 'td', 'th'); (i === -1 ? l.at(-1) : index(l, i, l.length - 1))?.remove(); },
+  });
+}
 // (ariaExpanded and the like)
 if (typeof Element !== 'undefined') for (const k of Object.getOwnPropertyNames(Element.prototype)) {
   if (!/^aria[A-Z]/.test(k) || k in CElement.prototype || k.endsWith('Elements') || k.endsWith('Element')) continue;

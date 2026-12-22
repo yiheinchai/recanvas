@@ -1,6 +1,6 @@
 // When the canvas cannot be used, the same page renders to the DOM.
 import type { Page } from '@playwright/test';
-import { test, expect, EXAMPLES } from './fixtures';
+import { test, expect, EXAMPLES, FEATURES } from './fixtures';
 
 const inDom = (page: Page) => page.evaluate(() => !(window as { __recanvas?: unknown }).__recanvas && !!document.querySelector('#root h1'));
 async function warnings(page: Page, prepare: (p: Page) => Promise<unknown>, query = '?renderer=canvas') {
@@ -34,6 +34,17 @@ test('draws without a worker', async ({ browser }) => {
   await warnings(page, p => p.addInitScript(() => { delete (window as unknown as Record<string, unknown>).Worker; }));
   await expect.poll(() => page.evaluate(() => (window as unknown as { __recanvas?: { doc: Document } }).__recanvas?.doc.querySelector('h1')?.textContent)).toBeTruthy();
   await expect.poll(async () => (await page.screenshot()).byteLength).toBeGreaterThan(20_000);
+  await page.close();
+});
+test('draws in a worker from a file, where the page may not start one from a blob', async ({ browser }) => {
+  const page = await browser.newPage();
+  await page.route(/device\/(\?.*)?$/, async r => { const a = await r.fetch(); await r.fulfill({ response: a, headers: { ...a.headers(), 'content-security-policy': "worker-src 'self'" } }); });
+  await page.route(/^[^?]*\/worker\.js$/, r => r.fulfill({ path: 'dist/worker.js', contentType: 'text/javascript' }));
+  await page.route('https://fonts.example/**', r => r.abort());
+  for (const [query, inWorker] of [['', false], ['&worker=/worker.js', true]] as const) {
+    await page.goto(`${FEATURES}/device/?renderer=canvas${query}`);
+    await expect.poll(() => page.evaluate(() => { const c = (window as { __recanvas?: { doc: Document; engine: { comp: { rc: unknown } } } }).__recanvas; return c?.doc.querySelector('main') ? !!c.engine.comp.rc : null; })).toBe(inWorker);
+  }
   await page.close();
 });
 test('canvas is what a page gets when nothing is chosen', async ({ browser }) => {

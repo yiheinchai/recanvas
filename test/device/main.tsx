@@ -1,6 +1,10 @@
 // A page as an installed app on a tablet or phone sees it: bars fixed to the edges, insets, fonts from elsewhere.
 import { createRoot } from 'react-dom/client';
+import { configure } from 'recanvas/client';
 import './styles.css';
+
+const worker = new URLSearchParams(location.search).get('worker');
+if (worker) configure({ worker });
 
 const low = 2, high = 14, boats = 9;
 function App() {
