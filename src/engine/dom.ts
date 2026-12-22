@@ -968,7 +968,7 @@ export const imageHooks: { load?: (el: CElement) => void } = {};
 export const pointerHooks: { capture?: (el: CElement, id: number) => void; release?: (el: CElement, id: number) => void; has?: (el: CElement, id: number) => boolean } = {};
 export const selectorHooks: { matches?: (el: CElement, sel: string) => boolean; queryAll?: (root: CNode, sel: string, first: boolean) => CElement[] } = {};
 export const svgHooks: { geometry?: (el: CElement, what: 'box' | 'ctm' | 'screen') => unknown; totalLength?: (el: CElement) => number; pointAt?: (el: CElement, l: number) => { x: number; y: number } } = {};
-export const canvasHooks: { getContext?: (el: CElement, kind: string, opts: unknown) => unknown; resize?: (el: CElement) => void; toDataURL?: (el: CElement, type?: string, q?: number) => string } = {};
+export const canvasHooks: { adopt?: (el: CElement, real: HTMLCanvasElement) => void; getContext?: (el: CElement, kind: string, opts: unknown) => unknown; resize?: (el: CElement) => void; toDataURL?: (el: CElement, type?: string, q?: number) => string } = {};
 function canvasSize(el: CElement, attr: 'width' | 'height', dflt: number): number {
   const v = parseInt(el.getAttribute(attr) ?? '', 10);
   return Number.isFinite(v) && v >= 0 ? v : dflt;

@@ -6,6 +6,24 @@ const items = (n: number) => Array.from({ length: n }, (_, i) => <i key={i}>{i +
 const picture = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="#5b8"/><circle cx="20" cy="15" r="9" fill="#fd5"/></svg>')}`;
 
 
+/** What charting and 3D libraries do: draw into a canvas given to them, or make one and put it into an element. */
+function Canvases() {
+  const flat = (c: HTMLCanvasElement) => {
+    c.width = 180; c.height = 120;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#fc8'; g.fillRect(0, 0, 180, 120); g.fillStyle = '#26a'; g.beginPath(); g.arc(90, 60, 40, 0, 7); g.fill();
+  };
+  const made = (el: HTMLDivElement) => {
+    const a = document.createElement('canvas'); flat(a); el.append(a);
+    const b = document.createElement('canvas'); el.appendChild(b); flat(b);
+    const c = document.createElement('canvas'); c.width = 180; c.height = 120;
+    const gl = c.getContext('webgl'), wrap = document.createElement('div'); wrap.appendChild(c); el.insertBefore(wrap, b);
+    if (gl) { gl.clearColor(0.2, 0.6, 0.4, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.SCISSOR_TEST); gl.scissor(20, 20, 60, 40); gl.clearColor(1, 1, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+    return () => el.replaceChildren();
+  };
+  return <div className="cv"><canvas ref={c => { if (c) flat(c); }} /><div className="cv" ref={made} /></div>;
+}
+
 export const CASES: Case[] = [
   // ---- layout ----
   { group: 'Layout', name: 'Flexbox: wrap, grow, align', css: '.f1{display:flex;flex-wrap:wrap;gap:6px;height:110px;align-content:space-between;align-items:center;justify-content:center}.f1 i{background:#cde;padding:4px;flex:1 1 60px}.f1 i:nth-child(3){flex-grow:3;align-self:stretch}', node: <div className="f1">{items(9)}</div> },
@@ -21,6 +39,8 @@ export const CASES: Case[] = [
   { group: 'Layout', name: 'Margin collapsing', css: '.mg{background:#eee}.mg p{margin:12px 0;background:#cde}.mg div{margin:20px 0}', node: <div className="mg"><p>one</p><div><p>two</p></div></div> },
   { group: 'Layout', name: 'Margins and min-height', css: '.mm{background:#eee;overflow:hidden}.mm>div{background:#cde}.mm p{margin:0 0 14px;height:20px}.mm b{display:block;height:8px;background:#e9a}', node: <div className="mm"><div style={{ minHeight: 10 }}><div><p>inside</p></div></div><b /><div style={{ minHeight: 40 }}><div><p>inside</p></div></div><b /></div> },
   { group: 'Layout', name: 'Buttons as blocks', css: '.bb button{padding:4px 10px;border:1px solid #888;background:#eee;font:14px sans-serif;margin-bottom:4px}', node: <div className="bb"><button style={{ display: 'flex', gap: 6 }}><i>a</i><b>flex</b></button><button style={{ display: 'block' }}>block</button><button style={{ display: 'block', margin: '0 auto 4px' }}>centred</button><button style={{ display: 'grid' }}>grid</button><button style={{ display: 'block', width: '100%' }}>wide</button><div style={{ display: 'grid' }}><button>in a grid</button></div><div style={{ display: 'flex', flexDirection: 'column' }}><button>in a column</button></div></div> },
+  { group: 'Text', name: 'Where lines break', css: '.lb p{margin:0 0 6px;background:#eee;font:14px/18px sans-serif}', node: <div className="lb">{[60, 95, 130].map(w => <p key={w} style={{ width: w }}>begin (&quot;ready? steady?&quot;). Then go: 10–20%, and/or well-known (e.g. a-b), —wait…what?now –yes £5–£10 “quoted” x=1&amp;y=2</p>)}</div> },
+  { group: 'Images', name: 'Canvas elements, and ones a library makes', css: '.cv{display:flex;gap:8px}.cv canvas{width:90px;height:60px;border:2px solid #345;border-radius:8px}', node: <Canvases /> },
   { group: 'Layout', name: 'Margins past empty inlines', css: '.me{background:#eee;padding:1px}.me>div{background:#cde}.me ul{margin:14px 0;padding:0;list-style:none}', node: <div className="me"><div><span /><ul><li>list</li></ul><span /></div><div><span style={{ padding: 2 }} /><ul><li>list</li></ul></div><div><ul><li>list</li></ul><br /><ul><li>list</li></ul></div></div> },
   { group: 'Layout', name: 'Aspect ratio and object-fit', css: '.ar{display:flex;gap:6px}.ar img{width:70px;aspect-ratio:1;background:#ddd}', node: <div className="ar"><img src={picture} alt="" style={{ objectFit: 'cover' }} /><img src={picture} alt="" style={{ objectFit: 'contain' }} /><img src={picture} alt="" style={{ objectFit: 'none', objectPosition: 'right bottom' }} /></div> },
   { group: 'Layout', name: 'Inline-block and vertical-align', css: '.va i{display:inline-block;background:#dcb;width:30px}.va i:nth-child(1){height:40px;vertical-align:top}.va i:nth-child(2){height:30px;vertical-align:middle}.va i:nth-child(3){height:20px;vertical-align:bottom}.va i:nth-child(4){height:25px}', node: <div className="va">text {items(4)} text<sup>2</sup> H<sub>2</sub>O</div> },
@@ -53,6 +73,7 @@ export const CASES: Case[] = [
   { group: 'Paint', name: 'Filters', css: `.fi{display:flex;gap:10px;padding:10px}.fi i{width:46px;height:50px;background:#c33}.fi i:nth-child(1){filter:blur(3px)}.fi i:nth-child(2){filter:grayscale(1)}.fi i:nth-child(3){filter:brightness(1.4) hue-rotate(90deg)}.fi i:nth-child(4){filter:drop-shadow(3px 3px 3px #000a);border-radius:20px}`, node: <div className="fi">{items(4)}</div> },
   { group: 'Paint', name: 'Backdrop filter', css: '.bf{position:relative;height:110px;background:repeating-linear-gradient(90deg,#36c 0 10px,#fff 10px 20px)}.bf i{position:absolute;inset:20px 40px;background:#fff6;backdrop-filter:blur(6px)}', node: <div className="bf"><i /></div> },
   { group: 'Paint', name: 'Backdrop filter in a filtered group', css: '.bg{display:flex;gap:8px}.bg div{position:relative;overflow:hidden;border-radius:12px;padding:12px;width:120px;height:90px;filter:brightness(.85) saturate(1.1);background:linear-gradient(160deg,#58a,#a5c)}.bg div+div{background:linear-gradient(160deg,#6b8,#cc6)}.bg span{display:inline-block;padding:4px 8px;border-radius:9px;background:#fff4;backdrop-filter:blur(3px)}.bg p{opacity:.8;margin:8px 0 0}.bg p b{background:#0003}', node: <div className="bg"><div><span>one</span><p>first <b>text</b></p></div><div><span>two</span><p>second <b>text</b></p></div><div><p>third <b>text</b></p></div></div> },
+  { group: 'Paint', name: 'Faded parts of filtered cards', css: '.fc{display:grid;grid-template-columns:1fr 1fr;gap:8px}.fc>div{position:relative;overflow:hidden;border-radius:16px;padding:10px;height:104px;display:flex;flex-direction:column;justify-content:space-between;color:#fff;background:radial-gradient(90% 70% at 25% 70%,#58c,transparent 60%),linear-gradient(160deg,#79b,#235);filter:brightness(.8) saturate(1.1)}.fc>div:nth-child(2){background:linear-gradient(#7a5,#253)}.fc i{position:absolute;right:-10px;top:4px;width:70px;height:70px;border-radius:50%;background:radial-gradient(#fff,#8cf);filter:blur(6px);opacity:.7}.fc p,.fc b{position:relative;z-index:1;margin:0;font:12px/1.4 sans-serif}.fc p{opacity:.9;max-width:80%;margin-top:auto}', node: <div className="fc">{[1, 2].map(k => <div key={k}><i /><b>Card {k}</b><p>Every card has some small print.</p></div>)}</div> },
   { group: 'Paint', name: 'Clip-path and mask', css: '.cm{display:flex;gap:10px}.cm i{width:70px;height:70px;background:#36c}.cm i:nth-child(1){clip-path:circle(40%)}.cm i:nth-child(2){clip-path:polygon(50% 0,100% 100%,0 100%)}.cm i:nth-child(3){mask:linear-gradient(#000,transparent)}', node: <div className="cm">{items(3)}</div> },
   { group: 'Paint', name: 'Transforms', css: '.tf{display:flex;gap:24px;padding:20px}.tf i{width:40px;height:40px;background:#a6c}.tf i:nth-child(1){transform:rotate(20deg)}.tf i:nth-child(2){transform:skewX(15deg) scale(1.2)}.tf i:nth-child(3){rotate:45deg;scale:.8;translate:0 10px}', node: <div className="tf">{items(3)}</div> },
   { group: 'Paint', name: '3D transforms and perspective', css: '.td{perspective:200px;padding:20px 60px}.td i{display:block;width:80px;height:60px;background:#c84;transform:rotateY(45deg)}', node: <div className="td"><i>3D</i></div> },

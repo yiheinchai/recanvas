@@ -326,20 +326,34 @@ export class Engine implements Host {
     const C2D = ['clearRect', 'fillRect', 'strokeRect', 'fill', 'stroke', 'fillText', 'strokeText', 'drawImage', 'putImageData', 'reset'];
     canvasHooks.getContext = (el: RC, kind, opts) => {
       const real = backing(el);
-      const gl = kind === 'webgl' || kind === 'webgl2' || kind === 'experimental-webgl';
-      // the page canvas copies the bitmap in a later frame than the app drew it, so WebGL keeps its buffer
-      const ctx = real.getContext(kind, gl ? { ...((opts as object | undefined) ?? {}), preserveDrawingBuffer: true } : (opts as CanvasRenderingContext2DSettings | undefined)) as unknown as Record<string, unknown> | null;
-      if (!ctx || ctx.__canvasHooked) return ctx;
-      Object.defineProperty(ctx, '__canvasHooked', { value: true });
+      if (!twins.has(real)) twins.set(real, el);
+      return real.getContext(kind, opts as CanvasRenderingContext2DSettings | undefined);
+    };
+    // a canvas that the app or a library made itself, put into the drawn tree
+    canvasHooks.adopt = (el: RC, real) => {
+      el._real = real; twins.set(real, el);
+      const c = contexts.get(real);
+      if (c) watch(el, c);
+    };
+    const twins = new WeakMap<HTMLCanvasElement, RC>(), contexts = new WeakMap<HTMLCanvasElement, Record<string, unknown>>();
+    const watch = (el: RC, ctx: Record<string, unknown>) => {
+      this.markCanvas(el);
+      if (Object.hasOwn(ctx, '__recanvas')) return;
+      Object.defineProperty(ctx, '__recanvas', { value: true });
       // every drawing call marks the element for a repaint of its region
-      for (const n of gl ? GL : C2D) {
+      for (const n of 'drawArrays' in ctx ? GL : C2D) {
         const f = ctx[n];
         if (typeof f !== 'function') continue;
         ctx[n] = (...args: unknown[]) => { this.markCanvas(el); return (f as (...a: unknown[]) => unknown).apply(ctx, args); };
       }
-      this.markCanvas(el);
-      return ctx;
     };
+    const P = HTMLCanvasElement.prototype, get = P.getContext as (this: HTMLCanvasElement, kind: string, opts?: unknown) => unknown;
+    P.getContext = function (this: HTMLCanvasElement, kind: string, opts?: unknown) {
+      // the page's canvas copies the bitmap in a later frame than the app drew it, so WebGL keeps its buffer
+      const ctx = get.call(this, kind, /webgl/.test(kind) ? { ...(opts as object | undefined), preserveDrawingBuffer: true } : opts) as Record<string, unknown> | null;
+      if (ctx && kind !== 'bitmaprenderer') { contexts.set(this, ctx); const el = twins.get(this); if (el) watch(el, ctx); }
+      return ctx;
+    } as typeof P.getContext;
   }
   markCanvas(el: CElement) {
     this.liveCanvases.add(el);

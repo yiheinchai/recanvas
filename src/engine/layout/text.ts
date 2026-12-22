@@ -317,33 +317,6 @@ export function applyTextTransform(t: string, tt: string): string {
   return t;
 }
 
-const CJK = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303F]/;
-const BREAK_AFTER = new Set(['-', '\u2010', '\u2013', '?', '\u2026', '\u200b', '\u00ad']);
-
-/**
- * Returns indices i such that a line may break between text[i-1] and text[i]
- * (spaces handled by caller). Simplified UAX#14 matching Chromium for common text.
- */
-export function breakOpportunities(text: string, wordBreak: string): Set<number> {
-  const out = new Set<number>();
-  for (let i = 1; i < text.length; i++) {
-    const a = text[i - 1], b = text[i];
-    if (a === ' ' || b === ' ' || a === '\n' || b === '\n') continue;
-    if (wordBreak === 'break-all') { if (!isLowSurrogate(b)) out.add(i); continue; }
-    if (BREAK_AFTER.has(a) && !BREAK_AFTER.has(b) && !/[\s,.;:!?)\]}]/.test(b)) {
-      // "-" preceded by whitespace or at start (a sign) is not a break opportunity
-      if (a === '-' && (i < 2 || text[i - 2] === ' ' || text[i - 2] === '(')) continue;
-      out.add(i);
-      continue;
-    }
-    if (a === '\u2014' && b !== '\u2014') { out.add(i); continue; }
-    if (b === '\u2014' && a !== '\u2014') { out.add(i); continue; }
-    if ((CJK.test(a) || CJK.test(b)) && !/[、。，．）」』】〉》,.)!?:;]/.test(b) && !/[（「『【〈《(]/.test(a)) out.add(i);
-  }
-  return out;
-}
-function isLowSurrogate(c: string) { const k = c.charCodeAt(0); return k >= 0xdc00 && k <= 0xdfff; }
-
 let segmenter: Intl.Segmenter | null = null;
 export function graphemes(s: string): string[] {
   segmenter ||= new Intl.Segmenter(undefined, { granularity: 'grapheme' });

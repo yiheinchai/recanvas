@@ -4,7 +4,7 @@
 // Attributes and styles set on the real element are copied to its twin as they change, so `document.body.style.overflow`,
 // a theme class on <html> or `container.dataset` work as in the DOM.
 
-import { CComment, CElement, CNode, CText, cdoc, ELEMENT_NODE, HTML_NS, SVG_NS, TEXT_NODE } from './dom';
+import { canvasHooks, CComment, CElement, CNode, CText, cdoc, ELEMENT_NODE, HTML_NS, SVG_NS, TEXT_NODE } from './dom';
 import { registry, twinHook } from '../runtime/listeners';
 import { viewHost } from './host';
 
@@ -31,6 +31,7 @@ function copyAttrs(real: Element, v: CElement) {
 function link(real: Element, v: CElement) {
   twins.set(real, v); reals.set(v, real);
   copyAttrs(real, v);
+  if (real.localName === 'canvas') canvasHooks.adopt?.(v, real as HTMLCanvasElement);
 }
 
 const observer = typeof MutationObserver !== 'undefined' ? new MutationObserver(recs => apply(recs)) : null;

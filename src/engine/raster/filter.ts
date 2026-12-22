@@ -3,6 +3,8 @@
 
 type C2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 let active: { ctx: C2D; filter: string } | null = null;
+/** Take the filter off its context while other things are drawn (a layer it is for), and put it back. */
+export const suspendFilter = () => { const a = active; active = null; return () => { active = a; }; };
 
 /** Give contexts of this kind a `filter`, if the browser does not. */
 export function installFilter(proto: C2D | undefined) {

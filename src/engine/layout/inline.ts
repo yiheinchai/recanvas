@@ -1,7 +1,8 @@
 // Inline formatting context: whitespace processing, line breaking, line boxes.
 
 import { Box, type Line, type TextFrag, type InlineFrag } from './box';
-import { fontString, metrics, measure, chromeIntAscent, lineHeightPx, applyTextTransform, breakOpportunities, graphemes, halfLeading } from './text';
+import { breakOpportunities } from './breaks';
+import { fontString, metrics, measure, chromeIntAscent, lineHeightPx, applyTextTransform, graphemes, halfLeading } from './text';
 import { layoutBox, lt, luCeil, rl, resolveEdges, minContent, maxContent, applyRelative, marginsInline } from './layout';
 import type { ComputedStyle } from '../css/computed';
 import { resolveLen } from '../css/values';

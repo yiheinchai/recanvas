@@ -16,6 +16,7 @@ import type { CElement } from './dom';
 import type { Effect } from './anim';
 import { beginFrame, layerInk, paintSC, paintTree, radii, type PaintEnv } from './paint/paint';
 import { RecCanvas, RecCtx } from './raster/record';
+import type { Job } from './raster/ops';
 import type { RasterClient } from './raster/client';
 import { viewRoot } from './host';
 
@@ -82,8 +83,8 @@ class Surface {
     else this.size(0, 0);
   }
   /** With a worker: draw a part of a shared recording (Job.part). */
-  show(ops: unknown[], part: [number, number, number], whole: boolean) {
-    this.rc!.job({ id: (this.back as RecCanvas).id, size: this.newSize, ops, part, whole });
+  show(ops: unknown[], part: [number, number, number], whole: boolean, self?: Job['self']) {
+    this.rc!.job({ id: (this.back as RecCanvas).id, size: this.newSize, ops, part, whole, self });
     this.newSize = undefined; this.changed = false; this.whole = false;
   }
   /** Show what was painted. */
@@ -565,12 +566,13 @@ export class Compositor {
     }
     if (list.length < 2) return false;
     const d = this.host.dpr, ctx = (this.sharedCtx ??= RecCtx.shared());
-    this.paintRows(ctx as unknown as Ctx2D, Math.round(this.tileW * d), y0, y0, y1);
-    const ops = ctx.take();
+    const read = this.paintRows(ctx as unknown as Ctx2D, Math.round(this.tileW * d), y0, y0, y1);
+    const self = read && this.paintAround(y0, y1, read), at = self ? self.y0 : y0;
+    const ops = self ? self.ops! : ctx.take();
     for (const t of list) {
       const tt = t.i * TILE, lo = Math.max(y0, tt), hi = Math.min(y1, tt + TILE);
       const from = Math.floor((lo - tt) * d), to = Math.ceil((hi - tt) * d);
-      t.s.show(ops, [Math.round((tt - y0) * d), from, to], from <= 0 && to >= t.s.height);
+      t.s.show(ops, [Math.round((tt - at) * d), from, to], from <= 0 && to >= t.s.height, self?.job);
       t.dirty = subtract(t.dirty, lo, hi);
       this.stats.tilePaints++; this.stats.tileRows += to - from;
     }
@@ -582,12 +584,38 @@ export class Compositor {
     const d = this.host.dpr, top = t.i * TILE;
     const dy0 = Math.floor((y0 - top) * d), dy1 = Math.ceil((y1 - top) * d);
     if (dy0 <= 0 && dy1 >= t.s.height) t.s.whole = true;
-    this.paintRows(t.s.ctx, t.s.width, top, y0, y1);
+    const read = this.paintRows(t.s.ctx, t.s.width, top, y0, y1);
     t.s.changed = true;
+    if (read && (read[0] < y0 || read[1] > y1)) {
+      // (a backdrop that goes on outside the rows painted: again, with all of what is behind it)
+      const all = this.paintAround(y0, y1, read);
+      if (all.ops) { t.s.present(); t.s.show(all.ops, [Math.round((top - all.y0) * d), Math.max(0, dy0), Math.min(t.s.height, dy1)], false, all.job); }
+      else {
+        const x = t.s.ctx;
+        x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.beginPath(); x.rect(0, dy0, t.s.width, dy1 - dy0); x.clip();
+        x.globalCompositeOperation = 'copy'; x.drawImage(all.canvas!, 0, -Math.round((top - all.y0) * d)); x.restore();
+      }
+    }
     this.stats.tilePaints++; this.stats.tileRows += dy1 - dy0;
   }
-  /** Paint rows [y0, y1) of the page into a surface `w` device px wide whose top is at `top`. */
-  private paintRows(ctx: Ctx2D, w: number, top: number, y0: number, y1: number) {
+  /** Paint rows [y0, y1) and those that backdrops in them are read from, into one picture. */
+  private paintAround(y0: number, y1: number, read: [number, number]): { y0: number; ops?: unknown[]; job?: Job['self']; canvas?: OffscreenCanvas } {
+    const d = this.host.dpr, most = 2 * this.host.vh, w = Math.round(this.tileW * d);
+    const from = Math.max(0, Math.floor(Math.max(Math.min(y0, read[0]), y0 - most))), to = Math.ceil(Math.min(Math.max(y1, read[1]), y1 + most)), h = Math.ceil((to - from) * d);
+    if (this.rc) {
+      const ctx = (this.sharedCtx ??= RecCtx.shared());
+      ctx.canvas.width = w; ctx.canvas.height = h;
+      ctx.take();
+      this.paintRows(ctx as unknown as Ctx2D, w, from, from, to);
+      return { y0: from, ops: ctx.take(), job: { id: ctx.canvas.id, w, h } };
+    }
+    const canvas = new OffscreenCanvas(w, h);
+    this.paintRows(canvas.getContext('2d')!, w, from, from, to);
+    return { y0: from, canvas };
+  }
+  /** Paint rows [y0, y1) of the page into a surface `w` device px wide whose top is at `top`. Returns the rows of the page
+   * that backdrops were read from, if any. */
+  private paintRows(ctx: Ctx2D, w: number, top: number, y0: number, y1: number): [number, number] | null {
     const h = this.host, d = h.dpr;
     const env = h.makeEnv();
     env.ctx = ctx; env.scrollX = 0; env.scrollY = top; env.pw = this.tileW; env.ph = y1 - top; env.pass = 'scroll';
@@ -605,6 +633,7 @@ export class Compositor {
     paintTree(h.htmlBox!);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.restore();
+    return env.readY0 === undefined ? null : [env.readY0, env.readY1!];
   }
 
   private paintOverlay() {
@@ -612,7 +641,7 @@ export class Compositor {
     const dirty = this.ovDirty === 'all' ? null : this.ovDirty;
     this.ovDirty = null;
     const env = h.makeEnv();
-    env.pass = this.flat ? undefined : 'fixed'; env.inFixed = false; env.layerDepth = 0;
+    env.pass = this.flat ? undefined : 'fixed'; env.inFixed = false; env.layerDepth = env.layerX = env.layerY = 0;
     const flat = this.flat;
     let clip: [number, number, number, number] | null = null;
     if (dirty) {

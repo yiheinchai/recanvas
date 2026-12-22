@@ -42,6 +42,12 @@ export interface PaintEnv {
   inFixed?: boolean;
   /** Opacity/filter layers open (their canvas is not the surface's). */
   layerDepth?: number;
+  /** Where the innermost of them starts on the surface, in device pixels. */
+  layerX?: number;
+  layerY?: number;
+  /** The rows of the page (CSS px) that backdrops were read from. */
+  readY0?: number;
+  readY1?: number;
   /** A backdrop-filtered context in the 'fixed' pass, at a client rect with radii: the compositor gives it a real backdrop
    * and continues on a fresh surface above it. False: paint the backdrop into the canvas. */
   backdrop?: (r: Box, rect: { x: number; y: number; w: number; h: number }, radii: number[] | null) => boolean;
@@ -665,7 +671,7 @@ export function paintSC(r: Box) {
   let prevCtx: PaintEnv['ctx'] | null = null;
   let layerCanvas: OffscreenCanvas | null = null;
   if (s.backdropFilter !== 'none' && !isRoot && !splitBackdrop(r)) paintBackdrop(r);
-  let lr: [number, number, number, number] | null = null;
+  let lr: [number, number, number, number] | null = null, outX = 0, outY = 0;
   if (needsLayer) {
     lr = layerRect(r, true, s.filter === 'none' ? 0 : filterReach(s.filter));
     if (lr && (lr[2] <= 0 || lr[3] <= 0)) { env.ctx.globalAlpha = savedAlpha; return; } // nothing of it on screen
@@ -677,6 +683,8 @@ export function paintSC(r: Box) {
     prevCtx = env.ctx;
     env.ctx = layerCtx;
     env.layerDepth = (env.layerDepth ?? 0) + 1;
+    [outX, outY] = [env.layerX ?? 0, env.layerY ?? 0];
+    env.layerX = lr ? lr[0] : 0; env.layerY = lr ? lr[1] : 0;
   }
   const c2 = env.ctx;
   c2.save();
@@ -720,13 +728,13 @@ export function paintSC(r: Box) {
   if (needsLayer && prevCtx && layerCanvas) {
     env.ctx = prevCtx;
     env.layerDepth = (env.layerDepth ?? 1) - 1;
+    env.layerX = outX; env.layerY = outY;
     prevCtx.save();
     prevCtx.setTransform(1, 0, 0, 1, 0, 0);
     prevCtx.globalAlpha = s.opacity;
     if (s.filter !== 'none') prevCtx.filter = scaleFilter(cssFilter(s.filter), env.dpr);
     if (s.mixBlendMode !== 'normal') prevCtx.globalCompositeOperation = s.mixBlendMode as GlobalCompositeOperation;
-    if (lr) prevCtx.drawImage(layerCanvas, lr[0], lr[1]);
-    else prevCtx.drawImage(layerCanvas, 0, 0);
+    prevCtx.drawImage(layerCanvas, (lr ? lr[0] : 0) - outX, (lr ? lr[1] : 0) - outY);
     prevCtx.restore();
     if (!lr) releaseLayer(layerCanvas);
   }
@@ -827,7 +835,8 @@ function paintBackdrop(r: Box) {
   const area = newCanvas(ctx, dw, dh);
   if (isRecCanvas(area)) area.keep = true;
   const actx = area.getContext('2d')!;
-  const cw0 = ctx.canvas.width, ch0 = ctx.canvas.height;
+  const cw0 = ctx.canvas.width, ch0 = ctx.canvas.height, py = env.scrollY + ((env.layerY ?? 0) + dy0) / env.dpr;
+  env.readY0 = Math.min(env.readY0 ?? Infinity, py); env.readY1 = Math.max(env.readY1 ?? -Infinity, py + dh / env.dpr);
   const ix = Math.max(0, dx0), iy = Math.max(0, dy0), iw = Math.min(cw0, dx0 + dw) - ix, ih = Math.min(ch0, dy0 + dh) - iy;
   if (iw > 0 && ih > 0) actx.drawImage(ctx.canvas as OffscreenCanvas, ix, iy, iw, ih, ix - dx0, iy - dy0, iw, ih);
   for (const mx of [-1, 0, 1]) for (const my of [-1, 0, 1]) {
@@ -1733,7 +1742,9 @@ function paintReplaced(b: Box, x: number, y: number, w: number, h: number, r: nu
     case 'svg': paintSvg(el, b, ctx, cx, cy, cw, ch, env); return;
     case 'canvas': {
       const real = (el as CElement & { _real?: HTMLCanvasElement })._real;
-      if (real && real.width && real.height) ctx.drawImage(real, cx, cy, cw, ch);
+      if (!real || !real.width || !real.height) return;
+      ctx.beginPath(); roundRectPath(ctx, cx, cy, cw, ch, insetRadii(r, b.bt + b.pt, b.br + b.pr, b.bb + b.pb, b.bl + b.pl)); ctx.clip();
+      drawFitted(real, real.width, real.height, cx, cy, cw, ch, b.style.objectFit, b.style.objectPosition, b);
       return;
     }
     case 'input': paintInput(b, cx, cy, cw, ch, x, y, w, h); return;

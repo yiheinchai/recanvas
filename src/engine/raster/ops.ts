@@ -50,6 +50,9 @@ export interface Job {
   /** Operations shared by several tiles: the surface shows the part `dy` device px down, and only its rows [from, to)
    * are drawn. */
   part?: [number, number, number];
+  /** The shared operations read what they have painted (a backdrop), which may be in another tile: they are drawn whole
+   * first, into a canvas of this size that stands for surface `id`, and the part is copied from there. */
+  self?: { id: number; w: number; h: number };
   /** The operations redraw all of the surface: earlier frames' drawing into it need not be done. */
   whole?: boolean;
 }

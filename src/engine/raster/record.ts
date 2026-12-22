@@ -186,7 +186,8 @@ export class RecCtx {
     let s: unknown;
     if (src instanceof RecCanvas) {
       const c = src.getContext('2d');
-      if (src.target) this.readsTarget = true;
+      // (also through a layer: a backdrop is a blurred copy of a copy)
+      if (src.target || c.readsTarget) this.readsTarget = true;
       if (src.target || (src.sentIn === recFrame && src.sentAt === c.ops.length)) s = { R: src.id };
       else { s = { L: src.id, keep: src.keep || undefined, w: src.width, h: src.height, o: src.opts, ops: c.ops.slice() }; src.sentAt = c.ops.length; src.sentIn = recFrame; }
     } else {

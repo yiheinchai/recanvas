@@ -5,7 +5,7 @@
 
 import { METHODS, OP, PROPS, ROWS, SET, SurfKind, sameWidth, unq, type AckMsg, type DiffersMsg, type FaceMsg, type FrameMsg, type TextCheck, type GradArg, type LayerArg, type RefArg, type Job } from './ops';
 
-import { installFilter } from './filter';
+import { installFilter, suspendFilter } from './filter';
 
 type Ctx = OffscreenCanvasRenderingContext2D;
 installFilter(OffscreenCanvasRenderingContext2D.prototype);
@@ -219,7 +219,9 @@ function replay(ops: unknown[], x: Ctx, layers: Layers, dy = 0, part?: [number, 
         const l = takeLayer(Math.max(1, o.w), Math.max(1, o.h));
         later.set(o.L, o);
         // (a canvas goes back to the pool in its first state: a clip left on it would show in the next layers)
+        const resume = suspendFilter();
         for (let open = replay(o.ops, l.x, layers); open; open--) l.x.restore();
+        resume();
         const r = (n === 9 ? args.slice(1) : n === 5 ? [0, 0, o.w, o.h, ...args.slice(1)] : [0, 0, o.w, o.h, args[1], args[2], o.w, o.h]) as [number, number, number, number, number, number, number, number];
         try {
           if (n === 3 && x.filter === 'none' && !x.shadowBlur && Number.isInteger(r[4]) && Number.isInteger(r[5])) {
@@ -263,6 +265,8 @@ function draw(m: FrameMsg, skip: Map<number, number> | null, at: number, more = 
   for (const id of once) { images.get(id)?.close(); images.delete(id); }
   once.clear();
   later.clear();
+  for (const l of wholes.values()) freeLayer(l);
+  wholes.clear();
   if (m.free?.length) for (const s of surfaces.values()) refill(s);
   for (const id of m.free ?? []) { images.get(id)?.close(); images.delete(id); }
 }
@@ -289,7 +293,8 @@ function drawJob(j: Job, layers: Layers, skip: Map<number, number> | null, at: n
       layers.set(j.id, s.c);
       if (!j.whole) refill(s);
       shared = false;
-      replayPart(j.ops, s.x, layers, j.part);
+      if (j.self) copyPart(whole(j.ops, j.self, layers), s, j.part!);
+      else replayPart(j.ops, s.x, layers, j.part);
       s.redo = j.whole && !shared && s.k === SurfKind.Kept ? { ops: j.ops, part: j.part } : null;
       s.blank = false;
     }
@@ -304,6 +309,26 @@ function drawJob(j: Job, layers: Layers, skip: Map<number, number> | null, at: n
       bx.restore();
       if (b.k !== SurfKind.Hidden) drawn.add(bid);
     }
+}
+
+/** Operations that read what they painted, drawn whole for this frame (see Job.self). */
+const wholes = new Map<unknown[], { c: OffscreenCanvas; x: Ctx }>();
+function whole(ops: unknown[], self: NonNullable<Job['self']>, layers: Layers): OffscreenCanvas {
+  let l = wholes.get(ops);
+  if (!l) {
+    wholes.set(ops, l = takeLayer(self.w, self.h));
+    layers.set(self.id, l.c);
+    for (let open = replay(ops, l.x, layers); open; open--) l.x.restore();
+  }
+  shared = true;
+  return l.c;
+}
+function copyPart(c: OffscreenCanvas, s: Surf, [dy, from, to]: [number, number, number]) {
+  const x = s.x;
+  x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.beginPath(); x.rect(0, from, s.c.width, to - from); x.clip();
+  x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; x.filter = 'none';
+  x.clearRect(0, from, s.c.width, to - from); x.drawImage(c, 0, -dy);
+  x.restore();
 }
 
 /** Draw a surface whose picture was sent again, so that parts of it can be repainted. */
