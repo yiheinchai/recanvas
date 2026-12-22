@@ -6,6 +6,7 @@ import { usesDark } from '../css/computed';
 import { Box, passGen, type Edge, type TextFrag } from '../layout/box';
 import { rootEm, type Len, resolveLen, splitComma, splitWS, parseLen, parseAngle } from '../css/values';
 import { parseColor, mix, rgbaString, isLegacy, isTransparent, type RGBA } from './color';
+import { snap } from '../viewport';
 import { fontString, metrics, measure, lineHeightPx, halfLeading } from '../layout/text';
 import { clipPathOf, paintSvg } from './svg';
 import { dateDisplay } from '../layout/replaced';
@@ -60,9 +61,12 @@ export interface PaintEnv {
 }
 
 /** Is the subtree of `b` known (from the last damage comparison) to lie outside the region being painted? */
+/** Looking for what is at a point (collectAt): boxes count where they are, drawn or not. */
+let forPoint = false;
 function culled(b: Box): boolean {
   const c = env.cull, r = b.dmg;
   if (!c || !r || !c.gen || !recorded(b) || r.vp || env.cullOff || b.noCull === c.stamp) return false;
+  if (forPoint) return c.y0 < r.p0 || c.y0 >= r.p1;
   const dx = env.cullDx ?? 0, dy = env.cullDy ?? 0;
   return r.s1 + dy >= c.y1 || r.s3 + dy <= c.y0 || r.s0 + dx >= c.x1 || r.s2 + dx <= c.x0;
 }
@@ -458,6 +462,13 @@ export function collect(r: Box, out: Layers, root: Box, pseudo = false) {
   for (const c of r.children) collectBox(c, out, root, pseudo);
   if (r.marker) out.inlines.push({ atomic: r.marker });
 }
+/** As collect, for what may be at one point of the page: subtrees that were nowhere near it in the last frame are left out. */
+export function collectAt(r: Box, out: Layers, x: number, y: number, gen: number, stamp: number) {
+  const was = env.cull;
+  env.cull = { x0: x, y0: y, x1: x + 0.01, y1: y + 0.01, gen, stamp };
+  forPoint = true;
+  try { collect(r, out, r); } finally { env.cull = was; forPoint = false; }
+}
 function layerOf(c: Box, out: Layers) {
   const s = c.style;
   const z = s.zIndex === 'auto' || !c.sc ? 0 : s.zIndex;
@@ -492,7 +503,7 @@ function collectBox(c: Box, out: Layers, root: Box, pseudo: boolean) {
   }
   if (c.outer === 'inline' && c.inner === 'inline') { collect(c, out, root, pseudo); return; }
   if (c.outer === 'inline' || s.float !== 'none') { out.inlines.push({ atomic: c }); if (!pseudo) hoist(c, out); return; }
-  if (culled(c)) return;
+  if (culled(c) && !(forPoint && c.hasVp)) return;
   out.blocks.push(c);
   if (c.lines) out.inlines.push(c);
   collect(c, out, root, pseudo);
@@ -846,8 +857,6 @@ function scaleFilter(f: string, k: number): string {
 
 // ---------------- decorations ----------------
 
-// Chrome pixel-snaps box geometry to whole CSS px (even at device scale 2 under emulation).
-function snap(v: number) { return Math.round(v); }
 function snapRect(x: number, y: number, w: number, h: number): [number, number, number, number] {
   const x0 = snap(x), y0 = snap(y), x1 = snap(x + w), y1 = snap(y + h);
   return [x0, y0, x1 - x0, y1 - y0];
@@ -870,7 +879,7 @@ export function paintDecorations(b: Box) {
   if (b.edges) {
     // collapsed borders are drawn full width, centred on the grid lines; a shared one by the cell right of it or below
     const e = b.edges, o: Edge = { w: 0, style: 'none', color: 'transparent' }, [t0, r0, b0, l0] = [e[0].w - b.bt, e[1].w - b.br, e[2].w - b.bb, e[3].w - b.bl];
-    const X = Math.round(b.ax - l0), Y = Math.round(b.ay - t0), W = Math.round(b.ax + b.w + r0) - X, H = Math.round(b.ay + b.h + b0) - Y;
+    const X = snap(b.ax - l0), Y = snap(b.ay - t0), W = snap(b.ax + b.w + r0) - X, H = snap(b.ay + b.h + b0) - Y;
     if (e[3].w) paintEdges([o, o, o, e[3]], X, Y, W, H, null);
     if (e[1].w && b.lastCol) paintEdges([o, e[1], o, o], X, Y, W, H, null);
     if (e[0].w) paintEdges([e[0], o, o, o], X, Y, W, H, null);
@@ -1503,7 +1512,7 @@ function paintText(f: TextFrag, owner: Box) {
   if (f.hasEllipsis) text += '…';
   if (!text.trim() && !f.hasEllipsis) return;
   const x = owner.ax + f.x;
-  const y = Math.round(owner.ay + f.baseline);
+  const y = snap(owner.ay + f.baseline);
   ctx.font = f.font; ctx.fontKerning = 'normal';
   ctx.letterSpacing = s.letterSpacing ? `${s.letterSpacing}px` : '0px';
   const just = (f as TextFrag & { justify?: number }).justify;
@@ -1688,8 +1697,8 @@ function paintMarker(m: Box) {
   const sym = (m as Box & { symbol?: { kind: string; x: number; y: number; s: number } }).symbol;
   if (sym) {
     // pixel-snapped rect in CSS px, then an antialiased ellipse / square
-    const x0 = Math.round(bx + sym.x), y0 = Math.round(by + sym.y);
-    const x1 = Math.round(bx + sym.x + sym.s), y1 = Math.round(by + sym.y + sym.s);
+    const x0 = snap(bx + sym.x), y0 = snap(by + sym.y);
+    const x1 = snap(bx + sym.x + sym.s), y1 = snap(by + sym.y + sym.s);
     const w = x1 - x0, h = y1 - y0;
     ctx.fillStyle = m.style.color; ctx.strokeStyle = m.style.color; ctx.lineWidth = 1;
     if (sym.kind === 'square') ctx.fillRect(x0, y0, w, h);
@@ -1703,7 +1712,7 @@ function paintMarker(m: Box) {
   ctx.font = fontString(m.style); ctx.fontKerning = 'normal';
   ctx.fillStyle = m.style.color;
   ctx.letterSpacing = '0px'; ctx.wordSpacing = '0px';
-  ctx.fillText(m.text, bx + m.x, Math.round(by + (m.baseline ?? 0)));
+  ctx.fillText(m.text, bx + m.x, snap(by + (m.baseline ?? 0)));
   ctx.restore();
 }
 
@@ -1787,7 +1796,7 @@ const faceOf = (b: Box): Face => ({ accent: b.style.accentColor !== 'auto' ? b.s
 function paintFile(b: Box, x: number, y: number, h: number) {
   const ctx = env.ctx, s = b.style, el = b.el!, font = fontString(s), m = metrics(font);
   const label = el.hasAttribute('multiple') ? 'Choose Files' : 'Choose File', bw = Math.ceil(measure(font, label)) + 16, bh = m.ascent + m.descent + 6, f = el.files;
-  const top = y + (h - bh) / 2, base = Math.round(top + 3 + m.ascent), dark = usesDark(s.colorScheme);
+  const top = y + (h - bh) / 2, base = snap(top + 3 + m.ascent), dark = usesDark(s.colorScheme);
   ctx.font = font; ctx.fontKerning = 'normal'; ctx.letterSpacing = '0px'; ctx.wordSpacing = '0px';
   ctx.beginPath(); ctx.roundRect(x + 0.5, top + 0.5, bw - 1, bh - 1, 2.5); ctx.fillStyle = dark ? '#6b6b6b' : '#efefef'; ctx.fill(); ctx.strokeStyle = dark ? '#858585' : '#767676'; ctx.lineWidth = 1; ctx.stroke();
   ctx.fillStyle = dark ? '#fff' : '#000'; ctx.fillText(label, x + 8, base);
@@ -1826,7 +1835,7 @@ function paintInput(b: Box, cx: number, cy: number, cw: number, ch: number, x: n
   const font = fontString(s);
   const m = metrics(font);
   const lh = s.lineHeight === 'normal' ? m.ascent + m.descent + m.lineGap : lineHeightPx(s);
-  const baseline = Math.round(cy + (ch - lh) / 2 + m.ascent + halfLeading(lh, m));
+  const baseline = snap(cy + (ch - lh) / 2 + m.ascent + halfLeading(lh, m));
   ctx.save();
   ctx.beginPath(); ctx.rect(cx, cy - 2, cw, ch + 4); ctx.clip();
   ctx.font = font; ctx.fontKerning = 'normal';
@@ -1909,7 +1918,7 @@ function paintTextarea(b: Box, cx: number, cy: number, cw: number, _ch: number) 
   ctx.fillStyle = placeholder ? (ph?.color ?? 'rgb(117,117,117)') : s.color;
   const half = halfLeading(lh, m);
   const top = cy - el.scrollY_;
-  lines.forEach((l, i) => ctx.fillText(l.text, cx, Math.round(top + i * lh + half + m.ascent)));
+  lines.forEach((l, i) => ctx.fillText(l.text, cx, snap(top + i * lh + half + m.ascent)));
   const focused = env.focus === el;
   if (focused && !placeholder && el.selectionEnd_ > el.selectionStart_) {
     ctx.fillStyle = 'rgba(0, 117, 255, 0.3)';
@@ -1930,7 +1939,7 @@ function paintTextarea(b: Box, cx: number, cy: number, cw: number, _ch: number) 
   ctx.restore();
   if (s.resize !== 'none') {
     // the grip in the corner
-    const R = Math.round(b.ax + b.w - b.br), B = Math.round(b.ay + b.h - b.bb), one = (k: number, n: number) => { for (let i = 0; i < n; i++) { ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(R - 3 - i, B - k + i, 1, 1); } };
+    const R = snap(b.ax + b.w - b.br), B = snap(b.ay + b.h - b.bb), one = (k: number, n: number) => { for (let i = 0; i < n; i++) { ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(R - 3 - i, B - k + i, 1, 1); } };
     one(9, 7); one(5, 3);
   }
 }
@@ -1947,7 +1956,7 @@ function paintSelect(b: Box, cx: number, cy: number, cw: number, ch: number) {
   ctx.beginPath(); ctx.rect(cx, cy, cw, ch); ctx.clip();
   ctx.font = font; ctx.fontKerning = 'normal'; ctx.letterSpacing = s.letterSpacing ? `${s.letterSpacing}px` : '0px'; ctx.wordSpacing = '0px';
   ctx.fillStyle = s.color;
-  const baseline = Math.round(cy + (ch - (m.ascent + m.descent)) / 2 + m.ascent);
+  const baseline = snap(cy + (ch - (m.ascent + m.descent)) / 2 + m.ascent);
   ctx.fillText(text, cx + (s.appearance === 'none' ? 0 : 4), baseline);
   ctx.restore();
   if (s.appearance !== 'none') chevron(ctx, snap(b.ax + b.w) - b.br - 3.5, cy + ch / 2, s.color);

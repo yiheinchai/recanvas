@@ -47,7 +47,7 @@ export { default } from 'recanvas/client';`;
     transformIndexHtml: {
       order: 'post',
       handler(_html, ctx) {
-        if (!building || !preload || settings.renderer === 'dom' || !ctx.bundle) return;
+        if (!building || !preload || !ctx.bundle || (settings.renderer === 'dom' && !settings.urlParam && !settings.storageKey)) return;
         const engine = Object.values(ctx.bundle).find(f => f.type === 'chunk' && !f.isEntry && f.moduleIds.some(m => ENGINE.test(m)));
         if (!engine) return;
         // (a relative base is relative to the page)

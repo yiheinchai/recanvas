@@ -1,7 +1,7 @@
 // Layout: sizing, block flow, positioned boxes, intrinsic sizes, dispatch.
 
 import { Box, buildGen, passGen, touch, type LayoutEntry } from './box';
-import { resolveLen, type Len } from '../css/values';
+import { resolveLen, viewport, type Len } from '../css/values';
 import type { SizeVal } from '../css/computed';
 import { layoutInline, inlineIntrinsic } from './inline';
 import { layoutFlex, flexIntrinsic } from './flex';
@@ -331,6 +331,9 @@ function layoutBoxReal(box: Box, space: Space): void {
 /** The boxes a layout of `b` may write to without laying them out: its children (positions, stretched sizes), the
  * inline content of its lines, the rows and cells of a table. */
 function markLaid(b: Box) {
+  // (once in a pass is enough: this goes through all of a table)
+  if (b.laid === passGen) return;
+  b.laid = passGen;
   if (b.marker) b.marker.chg = passGen;
   for (const c of b.children) {
     c.chg = passGen;
@@ -582,7 +585,8 @@ export function layoutAbsChildren(cb: Box) {
   if (!cb.absChildren.length) return;
   const padW = cb.w - cb.bl - cb.br;
   const padH = cb.h - cb.bt - cb.bb;
-  for (const a of cb.absChildren) layoutAbs(a, cb, padW, padH);
+  // (the viewport's own size is the page's; what is fixed to it can have more or less)
+  for (const a of cb.absChildren) layoutAbs(a, cb, padW, a.fixedRoot ? viewport.fixedH : padH);
 }
 
 /** Offset of `b`'s border box relative to `anc`'s border box (both laid out). */

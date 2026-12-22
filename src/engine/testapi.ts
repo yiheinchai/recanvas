@@ -16,6 +16,8 @@ export function installTestApi(eng: Engine, input: Input, reconciler: { flushSyn
   };
   const api = {
     engine: eng, input, doc: cdoc,
+    /** Resolves once what has been painted is on screen. */
+    drawn,
     debug: { parseLen, substituteVars, expand, applyLonghand, ComputedStyle },
     /** Run pending React work, style, layout and paint synchronously. */
     // (with the raster worker, the promise resolves once the frame is on screen)

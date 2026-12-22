@@ -15,6 +15,8 @@ interface Rec {
   gen: number; vp: boolean;
   x0: number; y0: number; x1: number; y1: number;
   s0: number; s1: number; s2: number; s3: number;
+  /** The rows the subtree's boxes take up, painted or not. */
+  p0: number; p1: number;
   st: ComputedStyle; ln: unknown; img: unknown;
   /** Content transform (layout → layer coordinates) for descendants. */
   a: number; b: number; c: number; d: number; e: number; f: number;
@@ -208,7 +210,7 @@ export class Damager {
       this.hit(vp, x0, y0, x1, y1);
     }
     const fresh = !r;
-    if (!r) { r = { gen: 0, vp, x0, y0, x1, y1, s0: 0, s1: 0, s2: 0, s3: 0, st: s, ln: lines, img, a, b, c, d, e, f, dg: -1, dyn: true, vg: -1, kids: [] }; bx.dmg = r; }
+    if (!r) { r = { gen: 0, vp, x0, y0, x1, y1, s0: 0, s1: 0, s2: 0, s3: 0, p0: 0, p1: 0, st: s, ln: lines, img, a, b, c, d, e, f, dg: -1, dyn: true, vg: -1, kids: [] }; bx.dmg = r; }
     r.gen = this.gen; r.vp = vp; r.x0 = x0; r.y0 = y0; r.x1 = x1; r.y1 = y1; r.st = s; r.ln = lines; r.img = img;
     // descendants: scrolled content moves by the scroll offset
     let ce = e, cf = f;
@@ -221,6 +223,9 @@ export class Damager {
     // (an unchanged subtree's records stand)
     if (same) return true;
     let s0 = x0, s1 = y0, s2 = x1, s3 = y1;
+    const ya = d * bx.ay + f, yb = d * (bx.ay + bx.h) + f;
+    let p0 = Math.min(y0, ya, yb), p1 = Math.max(y1, ya, yb);
+    if (b !== 0 || c !== 0) { p0 = -Infinity; p1 = Infinity; }
     let dyn = pos === 'sticky' || bx.isScroller;
     const had = r.kids, kids: Rec[] = [];
     r.vg = this.gen;
@@ -228,11 +233,11 @@ export class Damager {
       const q = this.visit(ch, a, b, c, d, ce, cf, vp) ? ch.dmg : undefined;
       if (q) kids.push(q);
       if (q && q.dyn) dyn = true;
-      if (q && q.vp === vp) { if (q.s0 < s0) s0 = q.s0; if (q.s1 < s1) s1 = q.s1; if (q.s2 > s2) s2 = q.s2; if (q.s3 > s3) s3 = q.s3; }
+      if (q && q.vp === vp) { if (q.s0 < s0) s0 = q.s0; if (q.s1 < s1) s1 = q.s1; if (q.s2 > s2) s2 = q.s2; if (q.s3 > s3) s3 = q.s3; if (q.p0 < p0) p0 = q.p0; if (q.p1 > p1) p1 = q.p1; }
     }
     for (const k of had) if (k.gen !== this.gen) this.left.push(k);
     r.kids = kids;
-    r.s0 = s0; r.s1 = s1; r.s2 = s2; r.s3 = s3;
+    r.s0 = s0; r.s1 = s1; r.s2 = s2; r.s3 = s3; r.p0 = p0; r.p1 = p1;
     r.dyn = dyn; r.dg = passGen;
     if (old) { this.hit(old[4], old[0], old[1], old[2], old[3]); this.hit(vp, s0, s1, s2, s3); }
     return true;

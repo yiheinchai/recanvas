@@ -3,11 +3,11 @@
 // on other threads. It keeps the state the painting code reads back (transform, alpha, font...) and answers
 // measureText / isPointInPath with a real context.
 
-import { tabularPieces } from '../layout/text';
+import { plainFont, tabularPieces } from '../layout/text';
 import { OP, SET, PROP, ROWS, type Prop, type PathArg, type GradArg } from './ops';
 
 /** Registers image sources with the worker (set by the raster client). */
-export interface ImageSink { ref(src: CanvasImageSource): number }
+export interface ImageSink { ref(src: CanvasImageSource): number; text(font: string, t: string, letterSpacing: number): void }
 let sink: ImageSink | null = null;
 export function setImageSink(s: ImageSink | null) { sink = s; }
 
@@ -174,8 +174,9 @@ export class RecCtx {
   strokeRect(x: number, y: number, w: number, h: number) { this.drew = true; this.op(OP.strokeRect, [x, y, w, h]); }
   clearRect(x: number, y: number, w: number, h: number) { this.op(OP.clearRect, [x, y, w, h]); }
   private pieces(t: string) { const p = this.st.p; return tabularPieces(String(p.font), t, parseFloat(String(p.letterSpacing)) || 0, parseFloat(String(p.wordSpacing)) || 0); }
-  fillText(t: string, x: number, y: number, mw?: number) { this.drew = true; const ps = this.pieces(t); if (ps) { for (const [s, dx] of ps) if (s) this.op(OP.fillText, [s, x + dx, y]); return; } this.op(OP.fillText, mw === undefined ? [t, x, y] : [t, x, y, mw]); }
-  strokeText(t: string, x: number, y: number, mw?: number) { this.drew = true; const ps = this.pieces(t); if (ps) { for (const [s, dx] of ps) if (s) this.op(OP.strokeText, [s, x + dx, y]); return; } this.op(OP.strokeText, mw === undefined ? [t, x, y] : [t, x, y, mw]); }
+  private checked(t: string) { sink?.text(plainFont(String(this.st.p.font)), t, parseFloat(String(this.st.p.letterSpacing)) || 0); }
+  fillText(t: string, x: number, y: number, mw?: number) { this.drew = true; this.checked(t); const ps = this.pieces(t); if (ps) { for (const [s, dx] of ps) if (s) this.op(OP.fillText, [s, x + dx, y]); return; } this.op(OP.fillText, mw === undefined ? [t, x, y] : [t, x, y, mw]); }
+  strokeText(t: string, x: number, y: number, mw?: number) { this.drew = true; this.checked(t); const ps = this.pieces(t); if (ps) { for (const [s, dx] of ps) if (s) this.op(OP.strokeText, [s, x + dx, y]); return; } this.op(OP.strokeText, mw === undefined ? [t, x, y] : [t, x, y, mw]); }
   measureText(t: string): TextMetrics {
     const r = real();
     for (const k of TEXT_PROPS) (r as unknown as Record<string, unknown>)[k] = this.st.p[k];

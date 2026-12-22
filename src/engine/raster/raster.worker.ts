@@ -3,7 +3,7 @@
 // pictures back for the page's canvases to show, so turning paint into pixels never blocks the main thread — as a
 // browser rasterises the DOM's display lists on its raster threads.
 
-import { METHODS, OP, PROPS, ROWS, SET, SurfKind, faceKey, unq, type AckMsg, type FrameMsg, type InitMsg, type FaceDesc, type GradArg, type LayerArg, type RefArg } from './ops';
+import { METHODS, OP, PROPS, ROWS, SET, SurfKind, sameWidth, unq, type AckMsg, type DiffersMsg, type FaceMsg, type FrameMsg, type TextCheck, type GradArg, type LayerArg, type RefArg } from './ops';
 
 import { installFilter } from './filter';
 
@@ -21,9 +21,8 @@ const surfaces = new Map<number, Surf>();
 /** Shown surfaces drawn since the last picture was sent. */
 const drawn = new Set<number>();
 const images = new Map<number, ImageBitmap>();
-/** Web font faces declared by the page's style sheets, by descriptor key. */
-const faces = new Map<string, FontFace>();
-let queue: Promise<void> = Promise.resolve();
+/** Web font faces by key: resolved when the page sent them and they are ready to draw with. */
+const faces = new Map<string, { done: Promise<void>; got: () => void }>();
 /** Canvases are drawn in ordinary memory: exact, and the same everywhere. */
 const CPU = true;
 
@@ -32,44 +31,36 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
   return Promise.race([p, new Promise<null>(r => setTimeout(() => r(null), ms))]);
 }
 
-function parseFaces(text: string, base: string) {
-  if (typeof FontFace === 'undefined' || !scope.fonts) return;
-  for (const m of text.matchAll(/@font-face\s*\{([^}]*)\}/g)) {
-    const body = m[1];
-    const get = (k: string) => body.match(new RegExp(`(?:^|;)\\s*${k}\\s*:\\s*([^;]+)`, 'i'))?.[1].trim();
-    const family = get('font-family'), src = get('src');
-    if (!family || !src) continue;
-    const abs = src.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (_x, _q, u: string) => { try { return `url("${new URL(u, base).href}")`; } catch { return `url("${u}")`; } });
+const faceOf = (key: string) => {
+  let f = faces.get(key);
+  if (!f) { let got!: () => void; const done = new Promise<void>(r => { got = r; }); faces.set(key, f = { done, got }); }
+  return f;
+};
+async function addFace(m: FaceMsg) {
+  const { got } = faceOf(m.key);
+  if (m.src != null && scope.fonts) {
     try {
-      const f = new FontFace(unq(family), abs, {
-        style: get('font-style') ?? 'normal', weight: get('font-weight') ?? 'normal', stretch: get('font-stretch') ?? 'normal',
-        unicodeRange: get('unicode-range') ?? 'U+0-10FFFF', display: 'block',
-      });
+      const d = m.desc, f = new FontFace(unq(d.family), m.src, { style: d.style, weight: d.weight, stretch: d.stretch, unicodeRange: d.range, display: 'block' });
       scope.fonts.add(f);
-      faces.set(faceKey({ family: f.family, style: f.style, weight: f.weight, stretch: f.stretch, range: f.unicodeRange }), f);
-    } catch { /* an invalid descriptor: skipped */ }
+      await f.load();
+    } catch { /* text in it will not be as wide as the page measured: see verify */ }
   }
+  got();
 }
 
-async function init(m: InitMsg) {
-  await Promise.all(m.css.map(async s => {
-    let text = s.text;
-    if (!text && s.href) {
-      const r = await withTimeout(fetch(s.href).then(r => (r.ok ? r.text() : '')).catch(() => ''), 4000);
-      text = r ?? '';
-    }
-    if (text) parseFaces(text, s.base);
-  }));
-}
-
-/** Load the faces the page has loaded, so text is drawn with the same fonts it was measured with. */
-async function loadFaces(list: FaceDesc[]) {
-  const loads: Promise<unknown>[] = [];
-  for (const d of list) {
-    const f = faces.get(faceKey(d));
-    if (f && f.status !== 'loaded') loads.push(f.load().catch(() => null));
+let measuring: Ctx | null = null;
+let goOn: (() => void) | null = null;
+/** Draw text only in the fonts the page measured it in: whatever makes them differ (a font this worker could not get, a
+ * system font that workers do not have), the page is told, and either goes on or takes over the drawing. */
+async function verify(checks: TextCheck[]) {
+  const x = (measuring ??= new OffscreenCanvas(1, 1).getContext('2d')!);
+  for (const c of checks) {
+    x.font = c[0]; x.fontKerning = 'normal'; x.letterSpacing = `${c[2]}px`;
+    const width = x.measureText(c[1]).width;
+    if (sameWidth(width, c[3])) continue;
+    scope.postMessage({ t: 'differs', check: c, width } satisfies DiffersMsg);
+    await new Promise<void>(r => { goOn = r; });
   }
-  if (loads.length) await withTimeout(Promise.all(loads), 4000);
 }
 
 // ---------------- replay ----------------
@@ -360,11 +351,13 @@ async function pump() {
   if (pumping) return;
   pumping = true;
   try {
-    await queue; // the style sheets' fonts are declared first
     while (pending.length) {
       // let the frames already sent arrive, to draw them all at once
       await nextTask();
-      for (const m of pending) if (m.faces) { await loadFaces(m.faces); m.faces = undefined; }
+      for (const m of pending) {
+        if (m.faces) { await withTimeout(Promise.all(m.faces.map(k => faceOf(k).done)), 4000); m.faces = undefined; }
+        if (m.checks) { await verify(m.checks); m.checks = undefined; }
+      }
       const batch = pending.splice(0);
       // the last frame of the batch that redraws each surface whole
       let skip: Map<number, number> | null = null;
@@ -390,10 +383,11 @@ async function pump() {
   } finally { pumping = false; }
 }
 
-scope.onmessage = (e: MessageEvent<FrameMsg | InitMsg>) => {
-  const m = e.data as FrameMsg | InitMsg | { t: 'caps' };
+scope.onmessage = (e: MessageEvent) => {
+  const m = e.data as FrameMsg | FaceMsg | { t: 'caps' } | { t: 'go' };
   if (m.t === 'caps') { scope.postMessage({ t: 'caps', ok }); return; }
-  if (m.t === 'init') { queue = queue.then(() => init(m)).catch(err => console.error('raster worker', err)); return; }
+  if (m.t === 'face') { void addFace(m); return; }
+  if (m.t === 'go') { const g = goOn; goOn = null; g?.(); return; }
   pending.push(m);
   void pump();
 };

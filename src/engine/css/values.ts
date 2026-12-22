@@ -17,6 +17,19 @@ export interface LenCtx {
 /** A length that may depend on a percentage basis: px + pct% of basis, or a deferred function. */
 /** Has any length been given in units of the window's size? Then a new size changes styles. */
 export const viewportUnits = { used: false };
+
+/** The viewport's sizes in px (see engine/viewport.ts, which measures them; `key` changes with any of them). */
+export const viewport = {
+  /** The initial containing block: what `html { height: 100% }` is. */
+  w: 0, h: 0,
+  /** What `position: fixed` boxes are placed in. */
+  fixedW: 0, fixedH: 0,
+  /** 100 of each viewport unit. */
+  units: {} as Record<string, number>,
+  env: null as ((name: string) => number | null) | null,
+  key: '',
+};
+const vu = (unit: string, ctx: LenCtx) => { viewportUnits.used = true; return viewport.units[unit] ?? (unit.endsWith('w') ? ctx.vw : ctx.vh); };
 /** `ch` and `ex` are the font's own sizes: how to measure them (set by the text module), and whether any style uses them. */
 export const fontUnits: { used: boolean; of: ((s: ComputedStyle, unit: 'ch' | 'ex') => number) | null } = { used: false, of: null };
 
@@ -131,7 +144,11 @@ function topComma(s: string) {
 // ---------------- env() ----------------
 export function substituteEnv(v: string): string {
   if (v.indexOf('env(') < 0) return v;
-  return v.replace(/env\(\s*([\w-]+)\s*(?:,\s*([^()]*(?:\([^()]*\))?[^()]*))?\)/g, (_m, _n, fb) => (fb ? fb.trim() : '0px'));
+  return v.replace(/env\(\s*([\w-]+)\s*(?:,\s*([^()]*(?:\([^()]*\))?[^()]*))?\)/g, (_m, name: string, fb?: string) => {
+    viewportUnits.used = true;
+    const px = viewport.env?.(name);
+    return px != null ? `${px}px` : fb ? fb.trim() : '0px';
+  });
 }
 
 // ---------------- numbers & lengths ----------------
@@ -144,10 +161,10 @@ export function unitToPx(n: number, unit: string, ctx: LenCtx): number | null {
     case '': return n === 0 ? 0 : null;
     case 'rem': return n * ctx.rootFontSize;
     case 'em': return n * ctx.fontSize;
-    case 'vw': case 'svw': case 'lvw': case 'dvw': viewportUnits.used = true; return (n * ctx.vw) / 100;
-    case 'vh': case 'svh': case 'lvh': case 'dvh': viewportUnits.used = true; return (n * ctx.vh) / 100;
-    case 'vmin': viewportUnits.used = true; return (n * Math.min(ctx.vw, ctx.vh)) / 100;
-    case 'vmax': viewportUnits.used = true; return (n * Math.max(ctx.vw, ctx.vh)) / 100;
+    case 'vw': case 'svw': case 'lvw': case 'dvw': return (n * vu(unit, ctx)) / 100;
+    case 'vh': case 'svh': case 'lvh': case 'dvh': return (n * vu(unit, ctx)) / 100;
+    case 'vmin': return (n * Math.min(vu('vw', ctx), vu('vh', ctx))) / 100;
+    case 'vmax': return (n * Math.max(vu('vw', ctx), vu('vh', ctx))) / 100;
     case 'pt': return (n * 4) / 3;
     case 'pc': return n * 16;
     case 'in': return n * 96;
@@ -157,8 +174,8 @@ export function unitToPx(n: number, unit: string, ctx: LenCtx): number | null {
     case 'ch': case 'ex': fontUnits.used = true; return n * (ctx.style && fontUnits.of ? fontUnits.of(ctx.style, unit) : ctx.fontSize * 0.5);
     case 'lh': return n * (ctx.lineHeight ?? ctx.fontSize * 1.5);
     case 'rlh': return n * ctx.rootFontSize * 1.5;
-    case 'cqw': case 'cqi': return (n * ctx.vw) / 100;
-    case 'cqh': case 'cqb': return (n * ctx.vh) / 100;
+    case 'cqw': case 'cqi': return (n * vu('svw', ctx)) / 100;
+    case 'cqh': case 'cqb': return (n * vu('svh', ctx)) / 100;
   }
   return null;
 }

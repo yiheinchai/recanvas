@@ -1,3 +1,4 @@
+// (`--readable` leaves the production engine unminified, for profiling.)
 // Builds dist/: ES modules (the engine in a chunk of its own, loaded on demand), and type declarations.
 
 import { build } from 'esbuild';
@@ -50,7 +51,7 @@ await Promise.all([
   out('src/index.ts', 'index.js', { plugins: [reactForCjs, shared] }),
   // the engine holds React's reconciler, whose development build is large and slow: production pages do not get it
   ...['development', 'production'].map(mode => out('src/engine-entry.ts', mode === 'production' ? 'engine.production.js' : 'engine.js',
-    { plugins: [inlineWorker, reactForCjs, shared], define: { 'process.env.NODE_ENV': JSON.stringify(mode) }, minify: mode === 'production', banner: { js: NOTICE } })),
+    { plugins: [inlineWorker, reactForCjs, shared], define: { 'process.env.NODE_ENV': JSON.stringify(mode) }, minify: mode === 'production' && !process.argv.includes('--readable'), banner: { js: NOTICE } })),
   ...['vite', 'playwright'].filter(f => existsSync(path.join(root, `src/${f}.ts`))).map(f => build({ ...common, platform: 'node', packages: 'external', entryPoints: [`src/${f}.ts`], outfile: path.join(dist, `${f}.js`), loader: { '.js': 'text' } })),
 ]);
 const client = path.join(dist, 'client.js');

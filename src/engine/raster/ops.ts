@@ -59,7 +59,10 @@ export interface FrameMsg {
   surf?: [number, SurfKind, boolean, number, number, (OffscreenCanvas | null)?][];
   imgs?: [number, ImageBitmap, boolean][];
   free?: number[];
-  faces?: FaceDesc[];
+  /** Font faces (see FaceMsg) this frame may use that no frame before it did: it is drawn once they are there. */
+  faces?: string[];
+  /** Pieces of text in fonts not used before, with the widths the page measured: [font, text, letter-spacing, width]. */
+  checks?: TextCheck[];
   jobs: Job[];
 }
 /** What the worker does with a surface it drew: nothing (an overlay's off-screen buffer, copied into bands), or send
@@ -68,7 +71,13 @@ export const SurfKind = { Hidden: 0, Kept: 1, Whole: 2 } as const;
 export type SurfKind = typeof SurfKind[keyof typeof SurfKind];
 /** Drawn: the frames up to `n`, with the new pictures of the page's canvases. */
 export interface AckMsg { t: 'ack'; n: number; at: number; bms: [number, ImageBitmap][] }
-export interface InitMsg { t: 'init'; css: { text?: string; href?: string; base: string }[] }
+export type TextCheck = [string, string, number, number];
+/** A web font for the worker: its file, or the `src` of its rule. Null: it cannot have it. */
+export interface FaceMsg { t: 'face'; key: string; desc: FaceDesc; src: ArrayBuffer | string | null }
+/** The worker's text is not as wide as the page measured. It draws no more until told to go on. */
+export interface DiffersMsg { t: 'differs'; check: TextCheck; width: number }
+/** Are two widths of a text the same? (Threads may round glyph positions differently.) */
+export const sameWidth = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.5, 0.01 * Math.max(a, b));
 
 export const unq = (s: string) => s.trim().replace(/^(['"])(.*)\1$/, '$2');
 /** Identifies a font face by its descriptors (as FontFace objects report them, in the page and in the worker). */

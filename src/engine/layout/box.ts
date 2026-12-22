@@ -92,7 +92,7 @@ export class Box {
   vpAttached = false;
   /** Paint culling: stamps marking a box with a running animation, and its ancestors (their recorded extents are
    * stale while it moves). */
-  animRoot = 0; noCull = 0;
+  animRoot = 0; noCull = 0; laid = -1;
   /** For an animated box: how far its content moved since its extents were recorded (null: unknown). */
   animShift: [number, number] | null = null;
   /** This box or a descendant is vpAttached. */

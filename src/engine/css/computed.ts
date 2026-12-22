@@ -1,6 +1,7 @@
 // Computed style for virtual elements: cascade output → typed values.
 
 import { viewRoot } from '../host';
+import { pixel } from '../viewport';
 import { type Len, type LenCtx, parseLen, parseNumber, splitWS, splitComma, splitSlash, substituteVars, substituteEnv } from './values';
 
 export type SizeVal = Len | 'auto' | 'min-content' | 'max-content' | 'fit-content' | 'none' | { fitContent: Len } | 'stretch';
@@ -517,9 +518,10 @@ function lineWidth(v: string, ctx: LenCtx): number | null {
   if (lv === 'thin') return 1; if (lv === 'medium') return 3; if (lv === 'thick') return 5;
   const l = len(v, ctx);
   if (typeof l !== 'number') return null;
-  // Chromium snaps border widths: values in (0,1) become 1, otherwise floored to device pixels
-  if (l > 0 && l < 1) return 1;
-  return Math.floor(l * (window.devicePixelRatio || 1)) / (window.devicePixelRatio || 1);
+  // (at least a device pixel, and whole ones)
+  const u = pixel();
+  if (l > 0 && l < u) return u;
+  return Math.floor(l / u + 1e-6) * u;
 }
 
 const FONT_SIZE_KW: Record<string, number> = { 'xx-small': 9, 'x-small': 10, small: 13, medium: 16, large: 18, 'x-large': 24, 'xx-large': 32, 'xxx-large': 48 };

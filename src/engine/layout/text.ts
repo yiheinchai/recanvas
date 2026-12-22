@@ -4,6 +4,7 @@ import type { ComputedStyle } from '../css/computed';
 import { isShared } from '../css/cascade';
 import { fontUnits } from '../css/values';
 import { viewRoot } from '../host';
+import { pixel } from '../viewport';
 
 const measureCanvas = new OffscreenCanvas(4, 4);
 export const mctx = measureCanvas.getContext('2d')!;
@@ -32,6 +33,8 @@ function makeFontString(cs: ComputedStyle): string {
 
 /** Canvas has no font-variant-numeric. A font string that ends with this comment (which the browser skips) asks for digits of one width. */
 const TABULAR = ' /*tnum*/';
+/** The font without that request. */
+export const plainFont = (font: string) => (font.endsWith(TABULAR) ? font.slice(0, -TABULAR.length) : font);
 const digitWidths = new Map<string, number>();
 /** The width of a digit in the font's tabular figures, or 0 when its digits have that width anyway. */
 function digitWidth(font: string): number {
@@ -125,6 +128,10 @@ export function metrics(font: string): FontMetrics {
   let m = metricsCache.get(font);
   if (m) return m;
   ensureLoaded(font);
+  // (Chrome rounds them to whole device pixels: a font of the size in those is measured, then)
+  const u = wholeBaselines() ? pixel() : 1;
+  const own = font;
+  if (u !== 1) font = font.replace(/([\d.]+)px/, (_m, n: string) => `${Number(n) / u}px`);
   mctx.font = font; mctx.fontKerning = 'normal';
   mctx.letterSpacing = '0px';
   const t = mctx.measureText('x');
@@ -134,8 +141,8 @@ export function metrics(font: string): FontMetrics {
   const xh = mctx.measureText('x').width - t.width;
   mctx.letterSpacing = '0px';
   mFont = font; mLs = 0;
-  m = { ascent: t.fontBoundingBoxAscent, descent: t.fontBoundingBoxDescent, xHeight: xh > 0 ? xh : t.actualBoundingBoxAscent, lineGap: Math.round(gapRatio(font) * sizeOf(font)), font };
-  metricsCache.set(font, m);
+  m = { ascent: t.fontBoundingBoxAscent * u, descent: t.fontBoundingBoxDescent * u, xHeight: (xh > 0 ? xh : t.actualBoundingBoxAscent) * u, lineGap: Math.round(gapRatio(font) * sizeOf(font)) * u, font: own };
+  metricsCache.set(own, m);
   return m;
 }
 
@@ -174,28 +181,34 @@ export function floatMetrics(font: string): { ascent: number; descent: number } 
 }
 
 let whole: boolean | null = null;
-/** What a line's height adds above its text: Chrome puts baselines on whole pixels of the line, WebKit where they fall. */
-export function halfLeading(lh: number, m: { ascent: number; descent: number }): number {
+/** Chrome puts baselines on whole pixels of the line, WebKit where they fall. */
+function wholeBaselines(): boolean {
   if (whole === null) {
     const d = document.createElement('div'), i = document.createElement('i');
     d.style.cssText = 'all:initial;position:absolute;visibility:hidden;font:14px/19.6px Arial,sans-serif;white-space:nowrap';
     i.style.cssText = 'all:initial;display:inline-block';
     d.append('H', i); viewRoot().append(d);
-    const y = i.getBoundingClientRect().bottom - d.getBoundingClientRect().top;
+    const y = (i.getBoundingClientRect().bottom - d.getBoundingClientRect().top) / pixel();
     d.remove();
     whole = Math.abs(y - Math.round(y)) < 0.05;
   }
+  return whole;
+}
+/** What a line's height adds above its text. */
+export function halfLeading(lh: number, m: { ascent: number; descent: number }): number {
   const h = (lh - m.ascent - m.descent) / 2;
-  return whole ? Math.floor(h) : h >= 0 ? Math.floor(h * 64 + 1e-7) / 64 : Math.ceil(h * 64 - 1e-7) / 64;
+  if (wholeBaselines()) { const u = pixel(); return Math.floor(h / u + 1e-6) * u; }
+  return h >= 0 ? Math.floor(h * 64 + 1e-7) / 64 : Math.ceil(h * 64 - 1e-7) / 64;
 }
 
 /** Chrome's integer ascent (Linux, subpixel positioning): a rounded-down descent borrows 1px from the ascent. */
 export function chromeIntAscent(font: string): number {
   const f = floatMetrics(font);
-  let a = Math.round(f.ascent);
-  const d = Math.round(f.descent);
-  if (d < f.descent && a >= 1) a -= 1;
-  return a;
+  const u = pixel();
+  let a = Math.round(f.ascent / u);
+  const d = Math.round(f.descent / u);
+  if (d < f.descent / u && a >= 1) a -= 1;
+  return a * u;
 }
 
 export function measure(font: string, text: string, letterSpacing = 0, wordSpacing = 0): number {
@@ -217,6 +230,13 @@ export function measure(font: string, text: string, letterSpacing = 0, wordSpaci
     c.set(text, w);
   }
   return w;
+}
+
+/** As measure, with the fonts as they are now, whatever was measured before. */
+export function measureNow(font: string, text: string, letterSpacing: number): number {
+  mctx.font = '1px serif'; mctx.font = font; mctx.fontKerning = 'normal'; mctx.letterSpacing = `${letterSpacing}px`; mctx.wordSpacing = '0px';
+  mFont = null; mLs = null; mWs = null;
+  return mctx.measureText(text).width;
 }
 
 /** Quantize to LayoutUnit (1/64 px), as Blink does. */

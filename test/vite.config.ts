@@ -14,5 +14,5 @@ export default defineConfig({
   root,
   base: './',
   plugins: [react(), recanvas({ urlParam: 'renderer', testHooks: true }), reactFrom(other)],
-  build: { outDir, emptyOutDir: true, chunkSizeWarningLimit: 1500, rollupOptions: { input: { features: path.join(root, 'features/index.html'), api: path.join(root, 'api/index.html') } } },
+  build: { outDir, emptyOutDir: true, chunkSizeWarningLimit: 1500, rollupOptions: { input: { features: path.join(root, 'features/index.html'), api: path.join(root, 'api/index.html'), device: path.join(root, 'device/index.html'), perf: path.join(root, 'perf/index.html') } } },
 });

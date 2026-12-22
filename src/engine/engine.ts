@@ -7,17 +7,19 @@ import { StyleEngine, collectStyleTexts, explicitInherit, inheritedChange, dropS
 import { Animator } from './anim';
 import type { ComputedStyle } from './css/computed';
 import { matchState, querySelectorAll as qsa, matchesList, parseSelectorList, isTextField } from './css/selector';
+import { cellRestyled } from './layout/table';
 import { Box, buildBox, anonStyle, bumpBuild, bumpPass, touch, touchNext, passGen, type BuildCtx } from './layout/box';
 import { layoutBox, preLayoutBox, assignWithin, layoutAbsChildren, assignContainingBlocks, bumpGen, fixStaleInternals } from './layout/layout';
 import { fontsLoading, measure, onFontLoaded, clearTextCaches, metrics, fontString, lineHeightPx } from './layout/text';
-import { deviceInk, layerInk, beginFrame, computeAbsolute, establishesSC, chainOf, transformMatrix, collect, collectZ, stable, contentOps, type PaintEnv, type Op, type Layers, radii, wrapTextareaLines } from './paint/paint';
+import { deviceInk, layerInk, beginFrame, computeAbsolute, establishesSC, chainOf, transformMatrix, collect, collectAt, collectZ, stable, contentOps, type PaintEnv, type Op, type Layers, radii, wrapTextareaLines } from './paint/paint';
 import { bboxOf, hitSvg, matrixIn, outlineOf, rectIn } from './paint/svg';
 import type { RasterClient } from './raster/client';
 import { Compositor } from './compositor';
 import { Damager } from './damage';
 import { viewRoot } from './host';
 import { contentText, countAll, countedText } from './counters';
-import { fontUnits, resolveLen, type Len } from './css/values';
+import { fontUnits, resolveLen, viewport, type Len } from './css/values';
+import { measureViewport } from './viewport';
 import { isDisabled } from './forms';
 import { hideContainer, syncTwins, twinFor } from './twins';
 import { options } from '../runtime/config';
@@ -232,12 +234,17 @@ export class Engine implements Host {
   private setCompositor(raster: RasterClient | null) {
     if (!raster) { installFilter(OffscreenCanvasRenderingContext2D.prototype); installFilter(CanvasRenderingContext2D.prototype); }
     const comp = this.comp = new Compositor(this, this.canvas, raster);
+    if (raster) {
+      raster.onUnlike = () => this.leaveWorker();
+      raster.onStale = () => { clearTextCaches(); this.styles.clearMedia(); this.restyleAll(); this.invalidateLayout(); };
+    }
     // (measuring and hit tests use a real context: with a raster worker the surfaces' contexts only record)
     this.ctx = raster ? new OffscreenCanvas(1, 1).getContext('2d')! : comp.segs[0].ctx;
     comp.onLayerEnd = el => { this.anim.finishPromoted(el); this.schedule(); };
     comp.onLayerLost = el => { this.anim.release(el); this.anim.rejudge(el); this.schedule(); };
   }
-  /** An image another site serves without CORS headers cannot be sent to the worker: from now on the main thread draws. */
+  /** The main thread draws from now on: an image another site serves without CORS headers cannot be sent to the worker,
+   * or the worker has not got the page's fonts. */
   private leaveWorker() {
     const old = this.comp;
     if (!old.rc) return;
@@ -281,12 +288,15 @@ export class Engine implements Host {
   private winW = innerWidth; private winH = innerHeight;
   measureViewport() {
     this.winW = innerWidth; this.winH = innerHeight;
-    const de = document.documentElement;
-    this.vw = de.clientWidth || innerWidth;
-    this.vh = de.clientHeight || innerHeight;
+    measureViewport(() => this.resized());
+    this.vw = viewport.w;
+    this.vh = viewport.fixedH;
+    const was = this.dpr;
     this.dpr = window.devicePixelRatio || 1;
+    // (text and borders are placed on device pixels)
+    if (this.dpr !== was) { clearTextCaches(); this.styles.clearMedia(); if (cdoc.documentElement.computed) { this.restyleAll(); this.invalidateLayout(); } }
     // (the compositor sizes its canvases when it paints)
-    if (this.styles.setViewport(innerWidth, innerHeight) && cdoc.documentElement.computed) this.restyleAll();
+    if (this.styles.setViewport(innerWidth, innerHeight, viewport.key) && cdoc.documentElement.computed) this.restyleAll();
     this.geomEpoch++;
   }
 
@@ -664,6 +674,7 @@ export class Engine implements Host {
       const cs = el.computed!;
       if (!b) { if (cs.display === 'contents') { this.markLayout(el); this.needLayout = true; } continue; }
       touch(b);
+      if (b.edges || b.inner === 'row' || b.inner === 'row-group' || b.inner === 'table') cellRestyled();
       const mark = (k: Box) => { k.chg = passGen; if (k.anonymous || k.pseudo) for (const t of k.children) mark(t); };
       for (const k of b.children) mark(k);
       this.pointBoxes(el);
@@ -1097,12 +1108,12 @@ export class Engine implements Host {
     const hb = buildBox(html, this.buildCtx);
     this.htmlBox = hb;
     const vp = new Box(null, html.computed!, null);
-    vp.w = this.vw; vp.h = this.vh;
+    vp.w = this.vw; vp.h = viewport.h;
     this.viewportBox = vp;
     if (hb) {
       vp.children = [hb]; hb.parent = vp;
       assignContainingBlocks(vp, vp);
-      layoutBox(hb, { cbW: this.vw, cbH: this.vh });
+      layoutBox(hb, { cbW: this.vw, cbH: viewport.h });
       hb.x = hb.ml; hb.y = hb.mt;
       layoutAbsChildren(vp);
       fixStaleInternals();
@@ -1117,7 +1128,7 @@ export class Engine implements Host {
     // (while part of the page waits, its height is estimated from what is there, so that it can be scrolled into)
     let full = this.docH;
     for (const d of this.deferred) { const b = d.box, n = d._from ? d.childNodes.indexOf(d._from) : 0; if (b && n > 0 && b.h > 0 && d.childNodes.length > n) full += b.h / n * (d.childNodes.length - n); }
-    const sh = full > this.vh ? `${Math.ceil(full)}px` : '';
+    const sh = full > viewport.h ? `${Math.ceil(full)}px` : '';
     if (this.spacer.style.height !== sh) this.spacer.style.height = sh;
     const sw = this.docW > this.vw ? `${this.docW}px` : '1px';
     if (this.spacer.style.width !== sw) this.spacer.style.width = sw;
@@ -1345,17 +1356,19 @@ export class Engine implements Host {
     if (this.anim.active) this.scheduleAnim();
     else this.anim.flushEvents();
     if (this.deferred.size || this.stepped.size) this.queueStep();
-    else if (!this.hitLayers.size && !this.warming) this.warm();
+    else if (this.warmed !== this.stackGen && !this.warming) this.warm();
   }
   private warming = false;
+  private warmed = 0;
   /** A tap asks what is under it before anything can react to it: the page's layers are gathered beforehand, once the
    * browser has nothing else to do. */
   private warm() {
     this.warming = true;
     const run = () => {
       this.warming = false;
-      if (this.hitLayers.size || !this.htmlBox || this.stale || this.deferred.size) return; // (the coming frame asks again)
+      if (this.warmed === this.stackGen || !this.htmlBox || this.stale || this.deferred.size) return; // (the coming frame asks again)
       this.hitTest(this.vw / 2, this.vh / 2);
+      this.warmed = this.stackGen;
       this.comp.ready();
     };
     const ric = (window as unknown as { requestIdleCallback?: (f: () => void) => number }).requestIdleCallback;
@@ -1728,7 +1741,7 @@ export class Engine implements Host {
     this.settle(el);
     const b = el.box;
     const z = { scrollWidth: 0, scrollHeight: 0, clientWidth: 0, clientHeight: 0, clientTop: 0, clientLeft: 0, offsetWidth: 0, offsetHeight: 0, offsetTop: 0, offsetLeft: 0, offsetParent: null as CElement | null };
-    if (el === cdoc.documentElement) return { ...z, scrollWidth: this.docW, scrollHeight: this.docH, clientWidth: this.vw, clientHeight: this.vh, offsetWidth: this.vw, offsetHeight: Math.round(this.htmlBox?.h ?? 0) };
+    if (el === cdoc.documentElement) return { ...z, scrollWidth: this.docW, scrollHeight: this.docH, clientWidth: this.vw, clientHeight: viewport.h, offsetWidth: this.vw, offsetHeight: Math.round(this.htmlBox?.h ?? 0) };
     if (!b) {
       if (el.computed?.display === 'contents' || !el.computed) return z;
       return z;
@@ -2000,12 +2013,17 @@ export class Engine implements Host {
     return e;
   }
   private stacks = new Map<Box, { L: Layers; pos: Box[] }>();
-  private layersOf(r: Box) {
+  private layersOf(r: Box, cx: number, cy: number) {
     if (this.stackGen !== this.hitKey) { this.hitLayers.clear(); this.stacks.clear(); this.hitKey = this.stackGen; }
     let e = this.hitLayers.get(r);
     if (!e) {
       const L: Layers = { neg: [], blocks: [], inlines: [], zero: [], pos: [], floats: [] };
       if (r.lines) L.inlines.push(r);
+      // (a large page is not gone through for one point, when the last frame knows where everything is)
+      if (r === this.htmlBox && !this.needDiff && !this.needLayout && !this.anim.active && this.cullGen) {
+        collectAt(r, L, cx + this.env.scrollX, cy + this.env.scrollY, this.cullGen, this.animStamp);
+        return { L, pos: stable(L.pos), neg: stable(L.neg), text: this.spansOf(L.inlines.map(i => 'atomic' in i ? null : i), true), blocks: this.spansOf(L.blocks, false) };
+      }
       if (r.inner !== 'replaced') collect(r, L, r, !!r.parent?.parent && !r.sc);
       e = { L, pos: stable(L.pos), neg: stable(L.neg), text: this.spansOf(L.inlines.map(i => 'atomic' in i ? null : i), true), blocks: this.spansOf(L.blocks, false) };
       this.hitLayers.set(r, e);
@@ -2015,7 +2033,7 @@ export class Engine implements Host {
   private hitSC(r: Box, cx: number, cy: number): Hit | null {
     const s = r.style;
     if (s.visibility === 'collapse') return null;
-    const { L, pos, neg, text, blocks } = this.layersOf(r);
+    const { L, pos, neg, text, blocks } = this.layersOf(r, cx, cy);
     for (let i = pos.length - 1; i >= 0; i--) { const h = this.hitSC(pos[i], cx, cy); if (h) return h; }
     for (let i = L.zero.length - 1; i >= 0; i--) { const h = this.hitSC(L.zero[i], cx, cy); if (h) return h; }
     let ys = L.inlines.length ? this.spanYs(text, cy) : [];

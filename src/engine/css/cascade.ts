@@ -384,14 +384,16 @@ export class StyleEngine {
     this.generation++;
   }
 
-  setViewport(w: number, h: number) {
-    if (w === this.vp.w && h === this.vp.h) return false;
+  setViewport(w: number, h: number, key: string) {
+    if (w === this.vp.w && h === this.vp.h && key === this.vpKey) return false;
+    this.vpKey = key;
     this.vp = { w, h };
     let changed = viewportUnits.used;
     for (const [m, was] of this.mediaCache) if (this.queries.get(m)!.matches !== was) changed = true;
     if (changed) this.clearMedia();
     return changed;
   }
+  private vpKey = '';
   private queries = new Map<string, MediaQueryList>();
   /** The answer to some `@media` condition changed (the window's size, dark mode, printing, reduced motion). */
   onMedia?: () => void;

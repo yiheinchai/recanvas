@@ -4,7 +4,9 @@
 // (transferControlToOffscreen) is presented on the worker's own schedule, which browsers throttle (a frame can take
 // hundreds of milliseconds to appear, or seconds while some of those canvases are hidden).
 
-import { SurfKind, type AckMsg, type FaceDesc, type FrameMsg, type InitMsg, type Job } from './ops';
+import { SurfKind, faceKey, sameWidth, type AckMsg, type DiffersMsg, type FaceMsg, type FrameMsg, type Job } from './ops';
+import { faceData, loadedFaces, readFonts } from './fonts';
+import { measure, measureNow } from '../layout/text';
 import workerSource from 'inline-worker:./raster.worker.ts';
 import { newId, nextRecFrame, setImageSink, type ImageSink } from './record';
 
@@ -16,7 +18,9 @@ export class RasterClient implements ImageSink {
   private msg: FrameMsg = { t: 'frame', n: 0, jobs: [] };
   private transfer: Transferable[] = [];
   private ids = new WeakMap<object, number>();
-  private facesSig = '';
+  /** Font faces the worker was sent, and the fonts (with the blocks of characters) whose text was compared. */
+  private sent = new Set<string>();
+  private seen = new Map<string, Set<number>>();
   private facesDirty = true;
   private freed: number[] = [];
   private registry = typeof FinalizationRegistry !== 'undefined' ? new FinalizationRegistry<number>(id => this.freed.push(id)) : null;
@@ -28,7 +32,8 @@ export class RasterClient implements ImageSink {
 
   private constructor(w: Worker) {
     this.worker = w;
-    w.onmessage = (e: MessageEvent<AckMsg>) => {
+    w.onmessage = (e: MessageEvent<AckMsg | DiffersMsg>) => {
+      if (e.data.t === 'differs') { this.differs(e.data); return; }
       if (e.data.t !== 'ack') return;
       for (const [id, bm] of e.data.bms) {
         const v = this.views.get(id);
@@ -41,7 +46,7 @@ export class RasterClient implements ImageSink {
       else if (this.shown.some(([n]) => n <= this.acked)) { const n = this.acked; const go = (k: number) => requestAnimationFrame(() => (k > 1 ? go(k - 1) : this.runShown(n))); go(this.settleFrames); this.settleFrames = 1; }
       this.waiters = this.waiters.filter(([n, f]) => { if (n > this.acked) return true; f(); return false; });
     };
-    try { document.fonts.addEventListener('loadingdone', () => { this.facesDirty = true; }); } catch { /* no font events */ }
+    try { document.fonts.addEventListener('loadingdone', () => { this.facesDirty = true; this.seen.clear(); }); } catch { /* no font events */ }
   }
 
   /** A worker that can raster with the page's fonts, or null (painting stays on the main thread). */
@@ -64,7 +69,7 @@ export class RasterClient implements ImageSink {
     if (!ok) { w.terminate(); return null; }
     w.onerror = null;
     const c = new RasterClient(w);
-    w.postMessage({ t: 'init', css: fontSheets() } satisfies InitMsg);
+    readFonts();
     setImageSink(c);
     return c;
   }
@@ -115,6 +120,29 @@ export class RasterClient implements ImageSink {
     this.msg.jobs.push(j);
   }
 
+  /** Text is drawn: the first in each font (and block of characters, as a face can cover only some) goes to the worker
+   * with its measured width. */
+  text(font: string, t: string, ls: number) {
+    let top = 0;
+    for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); if (c > top) top = c; }
+    if (top <= 32) return;
+    let s = this.seen.get(font);
+    if (!s) this.seen.set(font, s = new Set());
+    if (s.has(top >> 8)) return;
+    s.add(top >> 8);
+    // (some browsers may not tell when a face has loaded)
+    this.facesDirty = true;
+    (this.msg.checks ??= []).push([font, t, ls, measure(font, t, ls)]);
+  }
+  /** Text comes out different in the worker, whatever was tried: the page has to draw it. */
+  onUnlike: (() => void) | null = null;
+  /** The page's text was measured before its font was there. */
+  onStale: (() => void) | null = null;
+  private differs({ check: [font, t, ls], width }: DiffersMsg) {
+    if (sameWidth(measureNow(font, t, ls), width)) { this.onStale?.(); this.worker.postMessage({ t: 'go' }); }
+    else this.onUnlike?.();
+  }
+
   /** An image drawn in this frame: sent once (images), or as it is now (canvases). */
   ref(src: CanvasImageSource): number {
     const live = (typeof HTMLCanvasElement !== 'undefined' && src instanceof HTMLCanvasElement) || src instanceof OffscreenCanvas ||
@@ -150,8 +178,13 @@ export class RasterClient implements ImageSink {
     }
     if (this.facesDirty) {
       this.facesDirty = false;
-      const f = loadedFaces(), sig = JSON.stringify(f);
-      if (sig !== this.facesSig) { this.facesSig = sig; m.faces = f; }
+      for (const d of loadedFaces()) {
+        const key = faceKey(d);
+        if (this.sent.has(key)) continue;
+        this.sent.add(key);
+        (m.faces ??= []).push(key);
+        void faceData(d).catch(() => null).then(src => this.worker.postMessage({ t: 'face', key, desc: d, src } satisfies FaceMsg, src instanceof ArrayBuffer ? [src] : []));
+      }
     }
     if (this.freed.length) m.free = this.freed.splice(0);
     m.n = ++this.posted;
@@ -171,35 +204,4 @@ export class RasterClient implements ImageSink {
     if (this.acked >= n) return Promise.resolve();
     return new Promise(r => this.waiters.push([n, r]));
   }
-}
-
-/** Where the page's @font-face rules are: their text, or the URL of a style sheet the page may not read (another
- * origin's, such as Google Fonts'), which the worker fetches. */
-function fontSheets(): InitMsg['css'] {
-  const out: InitMsg['css'] = [];
-  const walk = (rules: CSSRuleList, base: string) => {
-    for (const r of Array.from(rules)) {
-      if (r instanceof CSSFontFaceRule) out.push({ text: r.cssText, base });
-      else if (r instanceof CSSImportRule && r.styleSheet) { try { walk(r.styleSheet.cssRules, r.styleSheet.href ?? base); } catch { if (r.styleSheet.href) out.push({ href: r.styleSheet.href, base: r.styleSheet.href }); } }
-      else if ('cssRules' in r) { try { walk((r as CSSGroupingRule).cssRules, base); } catch { /* unreadable */ } }
-    }
-  };
-  for (const s of Array.from(document.styleSheets)) {
-    const base = s.href ?? location.href;
-    let rules: CSSRuleList | null = null;
-    try { rules = s.cssRules; } catch { rules = null; }
-    if (rules) walk(rules, base);
-    else if (s.href) out.push({ href: s.href, base: s.href });
-  }
-  return out;
-}
-
-function loadedFaces(): FaceDesc[] {
-  const out: FaceDesc[] = [];
-  try {
-    for (const f of document.fonts as unknown as Iterable<FontFace>) {
-      if (f.status === 'loaded') out.push({ family: f.family, style: f.style, weight: f.weight, stretch: f.stretch, range: f.unicodeRange });
-    }
-  } catch { /* no font set */ }
-  return out;
 }

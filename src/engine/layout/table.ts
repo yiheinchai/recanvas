@@ -1,12 +1,25 @@
 // Table layout (automatic algorithm, simplified).
 
 import { viewRoot } from '../host';
-import { Box, type Edge } from './box';
-import { type Space, layoutBox, resolveEdges, resolveWidth, resolveHeight, clampW, clampH, bpW, bpH, minContent, maxContent, lt } from './layout';
+import { Box, buildGen, type Edge } from './box';
+import { layoutGen, type Space, layoutBox, resolveEdges, resolveWidth, resolveHeight, clampW, clampH, bpW, bpH, minContent, maxContent, lt } from './layout';
 
 interface Cell { box: Box; row: number; col: number; colSpan: number; rowSpan: number }
 
-function collect(table: Box): { rows: Box[]; cells: Cell[]; nCols: number; captions: Box[] } {
+interface Grid { rows: Box[]; cells: Cell[]; nCols: number; captions: Box[]; outer?: [number, number, number, number] }
+/** What each table was found to hold: asked for several times in each layout, and again in the next. */
+const grids = new WeakMap<Box, { gen: number; styles: number; grid: Grid }>();
+let styles = 0;
+/** The style of a row or cell changed in place, and maybe its borders. */
+export function cellRestyled() { styles++; }
+function collect(t: Box): Grid {
+  const k = grids.get(t);
+  if (k && (k.gen === layoutGen || (t.gen < buildGen && k.styles === styles))) return k.grid;
+  const grid = collectNow(t);
+  grids.set(t, { gen: layoutGen, styles, grid });
+  return grid;
+}
+function collectNow(table: Box): Grid {
   const rows: Box[] = [];
   const captions: Box[] = [];
   const head: Box[] = [], body: Box[] = [], foot: Box[] = [];
@@ -21,16 +34,19 @@ function collect(table: Box): { rows: Box[]; cells: Cell[]; nCols: number; capti
   }
   rows.push(...head, ...body, ...foot);
   const cells: Cell[] = [];
+  // (which places are taken: only a cell of several rows can be in the way of another)
   const occ: boolean[][] = [];
+  let tall = false;
   let nCols = 0;
   rows.forEach((r, ri) => {
     let col = 0;
     for (const c of r.children) {
       if (c.inner !== 'cell' && c.outer !== 'block') continue;
-      while (occ[ri]?.[col]) col++;
-      const cs = c.el ? Math.max(1, parseInt(c.el.getAttribute('colspan') || '1', 10) || 1) : 1;
-      const rs = c.el ? Math.max(1, parseInt(c.el.getAttribute('rowspan') || '1', 10) || 1) : 1;
-      for (let i = ri; i < ri + rs; i++) { occ[i] ||= []; for (let j = col; j < col + cs; j++) occ[i][j] = true; }
+      if (tall) while (occ[ri]?.[col]) col++;
+      const a = c.el?.attrs;
+      const cs = a?.has('colspan') ? Math.max(1, parseInt(a.get('colspan')!, 10) || 1) : 1;
+      const rs = a?.has('rowspan') ? Math.max(1, parseInt(a.get('rowspan')!, 10) || 1) : 1;
+      if (rs > 1) { tall = true; for (let i = ri; i < ri + rs; i++) { occ[i] ||= []; for (let j = col; j < col + cs; j++) occ[i][j] = true; } }
       cells.push({ box: c, row: ri, col, colSpan: cs, rowSpan: Math.min(rs, rows.length - ri) });
       col += cs;
       nCols = Math.max(nCols, col);
@@ -45,35 +61,45 @@ const NONE: Edge = { w: 0, style: 'none', color: 'transparent' };
 /** The borders each cell of a table with collapsed borders ends up with. Where cells, rows, groups and the table meet, `hidden` wins,
  * then the widest, then the style, then the innermost. */
 function resolveCollapsed(t: Box, rows: Box[], cells: Cell[], nCols: number) {
+  // (cells share styles)
+  const known = new Map<unknown, Edge[]>();
   const side = (b: Box | null | undefined, k: 0 | 1 | 2 | 3): Edge => {
     if (!b) return NONE;
     const s = b.style;
-    return k === 0 ? { w: s.borderTopWidth, style: s.borderTopStyle, color: s.borderTopColor } : k === 1 ? { w: s.borderRightWidth, style: s.borderRightStyle, color: s.borderRightColor } : k === 2 ? { w: s.borderBottomWidth, style: s.borderBottomStyle, color: s.borderBottomColor } : { w: s.borderLeftWidth, style: s.borderLeftStyle, color: s.borderLeftColor };
+    let e = known.get(s);
+    if (!e) known.set(s, e = [
+      { w: s.borderTopWidth, style: s.borderTopStyle, color: s.borderTopColor }, { w: s.borderRightWidth, style: s.borderRightStyle, color: s.borderRightColor },
+      { w: s.borderBottomWidth, style: s.borderBottomStyle, color: s.borderBottomColor }, { w: s.borderLeftWidth, style: s.borderLeftStyle, color: s.borderLeftColor }]);
+    return e[k];
   };
-  const pick = (l: Edge[]) => {
-    let best = NONE;
-    for (const e of l) {
-      if (e.style === 'hidden') return NONE;
-      if (e.w > best.w || (e.w === best.w && RANK.indexOf(e.style) > RANK.indexOf(best.style))) best = e;
-    }
-    return best;
+  // (the edges that meet are offered one after the other; no lists, as this runs for every cell)
+  let best: Edge = NONE, hidden = false;
+  const start = () => { best = NONE; hidden = false; };
+  const offer = (e: Edge) => {
+    if (e.style === 'hidden') hidden = true;
+    else if (e.w > best.w || (e.w === best.w && e.w > 0 && RANK.indexOf(e.style) > RANK.indexOf(best.style))) best = e;
   };
+  const won = () => (hidden ? NONE : best);
   const at: (Cell | undefined)[][] = rows.map(() => []);
   for (const c of cells) for (let r = c.row; r < c.row + c.rowSpan; r++) for (let k = c.col; k < c.col + c.colSpan; k++) at[r][k] = c;
-  const groupOf = (r: number) => (rows[r] && rows[r].parent !== t ? rows[r].parent : null);
+  const groups = rows.map(r => (r.parent !== t ? r.parent : null)), groupOf = (r: number) => groups[r] ?? null;
   for (const c of cells) {
     const last = c.row + c.rowSpan - 1, end = c.col + c.colSpan - 1, b = c.box;
-    const top = [side(b, 0), side(at[c.row - 1]?.[c.col]?.box, 2), side(rows[c.row], 0), side(rows[c.row - 1], 2)];
-    if (groupOf(c.row) !== groupOf(c.row - 1) || c.row === 0) top.push(side(groupOf(c.row), 0), side(groupOf(c.row - 1), 2));
-    if (c.row === 0) top.push(side(t, 0));
-    const bottom = [side(b, 2), side(at[last + 1]?.[c.col]?.box, 0), side(rows[last], 2), side(rows[last + 1], 0)];
-    if (groupOf(last) !== groupOf(last + 1) || last === rows.length - 1) bottom.push(side(groupOf(last), 2), side(groupOf(last + 1), 0));
-    if (last === rows.length - 1) bottom.push(side(t, 2));
-    const left = [side(b, 3), side(at[c.row][c.col - 1]?.box, 1)];
-    if (c.col === 0) left.push(side(rows[c.row], 3), side(groupOf(c.row), 3), side(t, 3));
-    const right = [side(b, 1), side(at[c.row][end + 1]?.box, 3)];
-    if (end === nCols - 1) right.push(side(rows[c.row], 1), side(groupOf(c.row), 1), side(t, 1));
-    b.edges = [pick(top), pick(right), pick(bottom), pick(left)];
+    start(); offer(side(b, 0)); offer(side(at[c.row - 1]?.[c.col]?.box, 2)); offer(side(rows[c.row], 0)); offer(side(rows[c.row - 1], 2));
+    if (groupOf(c.row) !== groupOf(c.row - 1) || c.row === 0) { offer(side(groupOf(c.row), 0)); offer(side(groupOf(c.row - 1), 2)); }
+    if (c.row === 0) offer(side(t, 0));
+    const top = won();
+    start(); offer(side(b, 2)); offer(side(at[last + 1]?.[c.col]?.box, 0)); offer(side(rows[last], 2)); offer(side(rows[last + 1], 0));
+    if (groupOf(last) !== groupOf(last + 1) || last === rows.length - 1) { offer(side(groupOf(last), 2)); offer(side(groupOf(last + 1), 0)); }
+    if (last === rows.length - 1) offer(side(t, 2));
+    const bottom = won();
+    start(); offer(side(b, 3)); offer(side(at[c.row][c.col - 1]?.box, 1));
+    if (c.col === 0) { offer(side(rows[c.row], 3)); offer(side(groupOf(c.row), 3)); offer(side(t, 3)); }
+    const left = won();
+    start(); offer(side(b, 1)); offer(side(at[c.row][end + 1]?.box, 3));
+    if (end === nCols - 1) { offer(side(rows[c.row], 1)); offer(side(groupOf(c.row), 1)); offer(side(t, 1)); }
+    const right = won(), was = b.edges;
+    if (!was || was[0] !== top || was[1] !== right || was[2] !== bottom || was[3] !== left) b.edges = [top, right, bottom, left];
     // (a shared border is drawn by one of the two cells)
     b.lastCol = end === nCols - 1; b.lastRow = last === rows.length - 1;
   }
@@ -96,15 +122,15 @@ export function collapsedHalf(w: number, more: boolean): number {
 
 /** Widest top/right/bottom/left border along the table's outer edges. */
 export function collapsedOuterEdges(t: Box): [number, number, number, number] {
-  const e: [number, number, number, number] = [0, 0, 0, 0];
-  const { rows, cells, nCols } = collect(t);
+  const g = collect(t), { rows, cells, nCols } = g;
   if (!cells.length) return [t.style.borderTopWidth, t.style.borderRightWidth, t.style.borderBottomWidth, t.style.borderLeftWidth];
+  if (g.outer) return g.outer;
+  const e: [number, number, number, number] = g.outer = [0, 0, 0, 0];
   for (const c of cells) {
-    const ce = c.box.edges!;
-    if (c.row === 0) e[0] = Math.max(e[0], ce[0].w);
-    if (c.row + c.rowSpan >= rows.length) e[2] = Math.max(e[2], ce[2].w);
-    if (c.col === 0) e[3] = Math.max(e[3], ce[3].w);
-    if (c.col + c.colSpan >= nCols) e[1] = Math.max(e[1], ce[1].w);
+    if (c.row === 0) e[0] = Math.max(e[0], c.box.edges![0].w);
+    if (c.row + c.rowSpan >= rows.length) e[2] = Math.max(e[2], c.box.edges![2].w);
+    if (c.col === 0) e[3] = Math.max(e[3], c.box.edges![3].w);
+    if (c.col + c.colSpan >= nCols) e[1] = Math.max(e[1], c.box.edges![1].w);
   }
   return e;
 }

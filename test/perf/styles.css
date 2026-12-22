@@ -1,0 +1,16 @@
+:root { --paper: #fff; --ink: #1d2330; --line: #dde1e8; }
+body { margin: 0; font: 15px/1.5 Arial, sans-serif; }
+.page { background: var(--paper); color: var(--ink); min-height: 100vh; padding: 20px; box-sizing: border-box; }
+.page.dark { --paper: #14171f; --ink: #e7eaf0; --line: #333a48; }
+nav { display: flex; gap: 8px; flex-wrap: wrap; position: sticky; top: 0; z-index: 2; background: var(--paper); padding: 8px 0; }
+button { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: right; }
+th { text-align: left; font-weight: 600; }
+.up { color: #1a7f4b; } .down { color: #b3392f; }
+.stage { position: relative; height: 420px; overflow: hidden; }
+.dot { position: absolute; width: 24px; height: 24px; border-radius: 50%; background: #3d6bd8; color: #fff; font-size: 11px; line-height: 24px; text-align: center; }
+.spin { animation: spin 1.6s linear infinite; }
+@keyframes spin { from { transform: rotate(0) scale(1); } 50% { transform: rotate(180deg) scale(.6); } to { transform: rotate(360deg) scale(1); } }
+.veil { position: fixed; inset: 0; background: rgb(0 0 0 / .45); display: grid; place-items: center; }
+.dialog { background: var(--paper); border-radius: 14px; padding: 24px 32px; box-shadow: 0 20px 60px rgb(0 0 0 / .4); }
