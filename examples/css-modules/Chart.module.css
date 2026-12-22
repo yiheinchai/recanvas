@@ -1,0 +1,8 @@
+.chart { display: block; width: 100%; height: auto; overflow: visible; }
+.grid { stroke: var(--edge); stroke-width: 1; }
+.line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.goal { stroke: var(--good); stroke-width: 1.5; stroke-dasharray: 6 5; }
+.point { fill: var(--surface); stroke: var(--accent); stroke-width: 2; }
+.label { fill: var(--soft); font-size: 11px; }
+.tip { fill: var(--text); }
+.tipText { fill: var(--surface); font-size: 12px; font-weight: 600; }

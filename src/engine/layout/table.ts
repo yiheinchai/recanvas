@@ -1,0 +1,240 @@
+// Table layout (automatic algorithm, simplified).
+
+import { Box, type Edge } from './box';
+import { type Space, layoutBox, resolveEdges, resolveWidth, resolveHeight, clampW, clampH, bpW, bpH, minContent, maxContent, lt } from './layout';
+
+interface Cell { box: Box; row: number; col: number; colSpan: number; rowSpan: number }
+
+function collect(table: Box): { rows: Box[]; cells: Cell[]; nCols: number; captions: Box[] } {
+  const rows: Box[] = [];
+  const captions: Box[] = [];
+  const head: Box[] = [], body: Box[] = [], foot: Box[] = [];
+  for (const c of table.children) {
+    if (c.isPositioned) continue;
+    if (c.inner === 'caption') { captions.push(c); continue; }
+    if (c.inner === 'row-group') {
+      const d = c.style.display;
+      const target = d === 'table-header-group' ? head : d === 'table-footer-group' ? foot : body;
+      for (const r of c.children) if (r.inner === 'row') target.push(r);
+    } else if (c.inner === 'row') body.push(c);
+  }
+  rows.push(...head, ...body, ...foot);
+  const cells: Cell[] = [];
+  const occ: boolean[][] = [];
+  let nCols = 0;
+  rows.forEach((r, ri) => {
+    let col = 0;
+    for (const c of r.children) {
+      if (c.inner !== 'cell' && c.outer !== 'block') continue;
+      while (occ[ri]?.[col]) col++;
+      const cs = c.el ? Math.max(1, parseInt(c.el.getAttribute('colspan') || '1', 10) || 1) : 1;
+      const rs = c.el ? Math.max(1, parseInt(c.el.getAttribute('rowspan') || '1', 10) || 1) : 1;
+      for (let i = ri; i < ri + rs; i++) { occ[i] ||= []; for (let j = col; j < col + cs; j++) occ[i][j] = true; }
+      cells.push({ box: c, row: ri, col, colSpan: cs, rowSpan: Math.min(rs, rows.length - ri) });
+      col += cs;
+      nCols = Math.max(nCols, col);
+    }
+  });
+  if (table.style.borderCollapse === 'collapse') resolveCollapsed(table, rows, cells, nCols); else for (const c of cells) c.box.edges = null;
+  return { rows, cells, nCols, captions };
+}
+
+const RANK = ['none', 'inset', 'groove', 'outset', 'ridge', 'dotted', 'dashed', 'solid', 'double', 'hidden'];
+const NONE: Edge = { w: 0, style: 'none', color: 'transparent' };
+/** The borders each cell of a table with collapsed borders ends up with. Where cells, rows, groups and the table meet, `hidden` wins,
+ * then the widest, then the style, then the innermost. */
+function resolveCollapsed(t: Box, rows: Box[], cells: Cell[], nCols: number) {
+  const side = (b: Box | null | undefined, k: 0 | 1 | 2 | 3): Edge => {
+    if (!b) return NONE;
+    const s = b.style;
+    return k === 0 ? { w: s.borderTopWidth, style: s.borderTopStyle, color: s.borderTopColor } : k === 1 ? { w: s.borderRightWidth, style: s.borderRightStyle, color: s.borderRightColor } : k === 2 ? { w: s.borderBottomWidth, style: s.borderBottomStyle, color: s.borderBottomColor } : { w: s.borderLeftWidth, style: s.borderLeftStyle, color: s.borderLeftColor };
+  };
+  const pick = (l: Edge[]) => {
+    let best = NONE;
+    for (const e of l) {
+      if (e.style === 'hidden') return NONE;
+      if (e.w > best.w || (e.w === best.w && RANK.indexOf(e.style) > RANK.indexOf(best.style))) best = e;
+    }
+    return best;
+  };
+  const at: (Cell | undefined)[][] = rows.map(() => []);
+  for (const c of cells) for (let r = c.row; r < c.row + c.rowSpan; r++) for (let k = c.col; k < c.col + c.colSpan; k++) at[r][k] = c;
+  const groupOf = (r: number) => (rows[r] && rows[r].parent !== t ? rows[r].parent : null);
+  for (const c of cells) {
+    const last = c.row + c.rowSpan - 1, end = c.col + c.colSpan - 1, b = c.box;
+    const top = [side(b, 0), side(at[c.row - 1]?.[c.col]?.box, 2), side(rows[c.row], 0), side(rows[c.row - 1], 2)];
+    if (groupOf(c.row) !== groupOf(c.row - 1) || c.row === 0) top.push(side(groupOf(c.row), 0), side(groupOf(c.row - 1), 2));
+    if (c.row === 0) top.push(side(t, 0));
+    const bottom = [side(b, 2), side(at[last + 1]?.[c.col]?.box, 0), side(rows[last], 2), side(rows[last + 1], 0)];
+    if (groupOf(last) !== groupOf(last + 1) || last === rows.length - 1) bottom.push(side(groupOf(last), 2), side(groupOf(last + 1), 0));
+    if (last === rows.length - 1) bottom.push(side(t, 2));
+    const left = [side(b, 3), side(at[c.row][c.col - 1]?.box, 1)];
+    if (c.col === 0) left.push(side(rows[c.row], 3), side(groupOf(c.row), 3), side(t, 3));
+    const right = [side(b, 1), side(at[c.row][end + 1]?.box, 3)];
+    if (end === nCols - 1) right.push(side(rows[c.row], 1), side(groupOf(c.row), 1), side(t, 1));
+    b.edges = [pick(top), pick(right), pick(bottom), pick(left)];
+    // (a shared border is drawn by one of the two cells)
+    b.lastCol = end === nCols - 1; b.lastRow = last === rows.length - 1;
+  }
+}
+
+/** Widest top/right/bottom/left border along the table's outer edges. */
+export function collapsedOuterEdges(t: Box): [number, number, number, number] {
+  const e: [number, number, number, number] = [0, 0, 0, 0];
+  const { rows, cells, nCols } = collect(t);
+  if (!cells.length) return [t.style.borderTopWidth, t.style.borderRightWidth, t.style.borderBottomWidth, t.style.borderLeftWidth];
+  for (const c of cells) {
+    const ce = c.box.edges!;
+    if (c.row === 0) e[0] = Math.max(e[0], ce[0].w);
+    if (c.row + c.rowSpan >= rows.length) e[2] = Math.max(e[2], ce[2].w);
+    if (c.col === 0) e[3] = Math.max(e[3], ce[3].w);
+    if (c.col + c.colSpan >= nCols) e[1] = Math.max(e[1], ce[1].w);
+  }
+  return e;
+}
+
+function spacing(t: Box) { return t.style.borderCollapse === 'collapse' ? [0, 0] : [t.style.borderSpacingH, t.style.borderSpacingV]; }
+
+function columnWidths(t: Box, cells: Cell[], nCols: number) {
+  const mins = new Array(nCols).fill(0), maxs = new Array(nCols).fill(0);
+  const fixed = new Array(nCols).fill(false);
+  for (const c of cells) {
+    resolveEdges(c.box, 0);
+    if (c.colSpan !== 1) continue;
+    const mn = minContent(c.box), mx = maxContent(c.box);
+    mins[c.col] = Math.max(mins[c.col], mn);
+    maxs[c.col] = Math.max(maxs[c.col], mx);
+    const w = c.box.style.width;
+    if (typeof w === 'number') { const px = resolveWidth(c.box, w, 0)!; maxs[c.col] = Math.max(mins[c.col], px); fixed[c.col] = true; }
+  }
+  for (const c of cells) {
+    if (c.colSpan === 1) continue;
+    const span = [...Array(c.colSpan).keys()].map(k => c.col + k).filter(k => k < nCols);
+    const [hs] = spacing(t);
+    const curMin = span.reduce((a, k) => a + mins[k], 0) + hs * (span.length - 1);
+    const curMax = span.reduce((a, k) => a + maxs[k], 0) + hs * (span.length - 1);
+    const mn = minContent(c.box), mx = maxContent(c.box);
+    if (mn > curMin) for (const k of span) mins[k] += (mn - curMin) / span.length;
+    if (mx > curMax) for (const k of span) maxs[k] += (mx - curMax) / span.length;
+  }
+  for (let i = 0; i < nCols; i++) maxs[i] = Math.max(maxs[i], mins[i]);
+  return { mins, maxs, fixed };
+}
+
+export function tableIntrinsic(t: Box): { min: number; max: number } {
+  const { cells, nCols } = collect(t);
+  const { mins, maxs } = columnWidths(t, cells, nCols);
+  const [hs] = spacing(t);
+  const sp = hs * (nCols + 1);
+  return { min: mins.reduce((a, b) => a + b, 0) + (nCols ? sp : 0), max: maxs.reduce((a, b) => a + b, 0) + (nCols ? sp : 0) };
+}
+
+export function layoutTable(t: Box, space: Space) {
+  const s = t.style;
+  const { rows, cells, nCols, captions } = collect(t);
+  const [hs, vs] = spacing(t);
+  const { mins, maxs, fixed } = columnWidths(t, cells, nCols);
+  const sumMin = mins.reduce((a, b) => a + b, 0), sumMax = maxs.reduce((a, b) => a + b, 0);
+  const spTotal = nCols ? hs * (nCols + 1) : 0;
+  const bp = bpW(t);
+  let w: number;
+  const sw = space.forcedW ?? resolveWidth(t, s.width, space.cbW);
+  if (sw != null) w = Math.max(sw, sumMin + spTotal + bp);
+  else {
+    const avail = (space.availW ?? space.cbW) - t.ml - t.mr;
+    w = Math.max(sumMin + spTotal + bp, Math.min(avail, sumMax + spTotal + bp));
+  }
+  w = clampW(t, w, space.cbW);
+  t.w = w;
+  const avail = w - bp - spTotal;
+  const cols = new Array(nCols).fill(0);
+  if (avail >= sumMax) {
+    const extra = avail - sumMax;
+    const auto = [...Array(nCols).keys()].filter(i => !fixed[i]);
+    const basis = auto.length ? auto : [...Array(nCols).keys()];
+    const total = basis.reduce((a, i) => a + maxs[i], 0);
+    for (let i = 0; i < nCols; i++) cols[i] = maxs[i];
+    for (const i of basis) cols[i] += total > 0 ? (extra * maxs[i]) / total : extra / basis.length;
+  } else if (avail >= sumMin) {
+    const r = sumMax - sumMin > 0 ? (avail - sumMin) / (sumMax - sumMin) : 0;
+    for (let i = 0; i < nCols; i++) cols[i] = mins[i] + (maxs[i] - mins[i]) * r;
+  } else for (let i = 0; i < nCols; i++) cols[i] = mins[i];
+  for (let i = 0; i < nCols; i++) cols[i] = lt(cols[i]);
+  // (what rounding leaves goes to the last column)
+  const rest = avail - cols.reduce((a, c) => a + c, 0);
+  if (nCols && rest > 0 && rest < nCols / 32) cols[nCols - 1] += rest;
+  const colX: number[] = [];
+  let x = t.bl + t.pl + hs;
+  for (let i = 0; i < nCols; i++) { colX.push(x); x += cols[i] + hs; }
+  // captions on top
+  let y = t.bt + t.pt;
+  for (const c of captions) { layoutBox(c, { cbW: w - bp, cbH: null }); c.x = t.bl + t.pl + c.ml; c.y = y + c.mt; y += c.mt + c.h + c.mb; }
+  y += vs;
+  // lay out cells for heights
+  const rowH = new Array(rows.length).fill(0);
+  for (const c of cells) {
+    const cw = colX[c.col + c.colSpan - 1] + cols[c.col + c.colSpan - 1] - colX[c.col];
+    layoutBox(c.box, { cbW: cw, cbH: null, forcedW: cw });
+    if (c.rowSpan === 1) rowH[c.row] = Math.max(rowH[c.row], c.box.h);
+  }
+  rows.forEach((r, i) => { const rh = resolveHeight(r, r.style.height, null); if (rh != null) rowH[i] = Math.max(rowH[i], rh); });
+  const rowY: number[] = [];
+  for (let i = 0; i < rows.length; i++) { rowY.push(y); y += rowH[i] + vs; }
+  const tableContentBottom = y;
+  // position rows (relative to their group) and cells
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    resolveEdges(r, w);
+    const group = r.parent !== t ? r.parent! : null;
+    r.w = w - bp - 2 * hs; r.h = rowH[i];
+    const absX = t.bl + t.pl + hs, absY = rowY[i];
+    if (group) { r.x = absX - group.x; r.y = absY - group.y; } else { r.x = absX; r.y = absY; }
+  }
+  // row groups span their rows
+  for (const g of t.children) {
+    if (g.inner !== 'row-group') continue;
+    const rs = g.children.filter(r => r.inner === 'row');
+    resolveEdges(g, w);
+    if (!rs.length) { g.x = t.bl + t.pl; g.y = y; g.w = w - bp; g.h = 0; continue; }
+    const first = rows.indexOf(rs[0]), last = rows.indexOf(rs[rs.length - 1]);
+    const gy = rowY[first], gh = rowY[last] + rowH[last] - gy;
+    // rows were positioned relative to g.x/g.y assumed 0: shift
+    const oldX = g.x, oldY = g.y;
+    g.x = t.bl + t.pl; g.y = gy; g.w = w - bp; g.h = gh;
+    for (const r of rs) { r.x += oldX - g.x; r.y += oldY - g.y; }
+  }
+  for (const c of cells) {
+    const r = rows[c.row];
+    const h = rowY[c.row + c.rowSpan - 1] + rowH[c.row + c.rowSpan - 1] - rowY[c.row];
+    const cw = c.box.w;
+    if (Math.abs(c.box.h - h) > 0.01) {
+      const contentH = c.box.h - bpH(c.box);
+      const va = c.box.style.verticalAlign;
+      layoutBox(c.box, { cbW: cw, cbH: null, forcedW: cw, forcedH: h });
+      const free = h - bpH(c.box) - contentH;
+      const dy = va === 'middle' ? lt(free / 2) : va === 'bottom' ? free : 0;
+      if (dy) shiftCell(c.box, dy);
+    }
+    // cell coords relative to row
+    const absX = colX[c.col], absY = rowY[c.row];
+    const rAbs = absOf(r, t);
+    c.box.x = absX - rAbs.x; c.box.y = absY - rAbs.y;
+  }
+  let h = resolveHeight(t, s.height, space.cbH) ?? (tableContentBottom - t.bt - t.pt) + bpH(t);
+  h = Math.max(h, tableContentBottom - t.bt - t.pt + bpH(t));
+  if (space.forcedH != null) h = space.forcedH;
+  t.h = clampH(t, h, space.cbH);
+  const firstCell = cells.find(c => c.row === 0);
+  t.baseline = firstCell && firstCell.box.baseline != null ? rowY[0] + firstCell.box.baseline : null;
+  t.lastBaseline = t.baseline;
+}
+
+function absOf(b: Box, t: Box) { let x = 0, y = 0; for (let n: Box | null = b; n && n !== t; n = n.parent) { x += n.x; y += n.y; } return { x, y }; }
+
+function shiftCell(b: Box, dy: number) {
+  if (b.lines) for (const l of b.lines) { l.top += dy; l.baseline += dy; for (const f of l.frags) f.baseline += dy; for (const a of l.atomics) a.y += dy; }
+  else for (const c of b.children) c.y += dy;
+  const walk = (x: Box) => { for (const c of x.children) { if (c.inlineFrags) for (const f of c.inlineFrags) f.y += dy; walk(c); } };
+  if (b.lines) walk(b);
+  if (b.baseline != null) b.baseline += dy;
+}

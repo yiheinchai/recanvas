@@ -1,0 +1,7 @@
+node_modules/
+test-results/
+*.tsbuildinfo
+.DS_Store
+examples/dist/
+perf/results/
+test/dist/

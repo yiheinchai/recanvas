@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": false, "declaration": true, "emitDeclarationOnly": true, "outDir": "dist", "rootDir": "src", "stripInternal": true },
+  "include": [],
+  "files": ["src/index.ts", "src/client.ts", "src/runtime.ts", "src/vite.ts", "src/playwright.ts", "src/inline-worker.d.ts"]
+}

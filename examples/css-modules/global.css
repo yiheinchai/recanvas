@@ -1,0 +1,7 @@
+@import "@fontsource-variable/inter";
+
+*, ::before, ::after { box-sizing: border-box; }
+:root { --surface: #fff; --page: #f3f4f8; --text: #1b1f2a; --soft: #687086; --edge: #e1e4ee; --accent: #5b5bd6; --good: #1f9d6b; --bad: #d64545; }
+:root[data-dark] { --surface: #1b1e27; --page: #11131a; --text: #eceef5; --soft: #98a0b5; --edge: #2c3040; --accent: #8f8ff5; --good: #45c890; --bad: #ff7a7a; color-scheme: dark; }
+body { margin: 0; background: var(--page); color: var(--text); font: 15px/1.5 "Inter Variable", system-ui, sans-serif; transition: background-color .2s; }
+button { font: inherit; color: inherit; }

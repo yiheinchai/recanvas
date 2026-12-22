@@ -1,0 +1,3 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+@theme { --color-brand-50: oklch(97% .02 165); --color-brand-500: oklch(65% .15 165); --color-brand-600: oklch(56% .14 165); --color-brand-900: oklch(33% .07 165); }

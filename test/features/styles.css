@@ -1,0 +1,4 @@
+body { margin: 0; font: 14px/1.4 Arial, sans-serif; color: #222; background: #fff; }
+main { display: grid; grid-template-columns: repeat(4, 260px); gap: 12px; padding: 12px; }
+.case { width: 260px; height: 120px; overflow: hidden; position: relative; contain: layout; background: #fafafa; }
+.case p { margin: 0; }
