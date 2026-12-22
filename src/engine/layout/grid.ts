@@ -2,7 +2,7 @@
 // flexible tracks). Subgrid and masonry are not supported.
 
 import { Box } from './box';
-import { type Space, layoutBox, resolveEdges, resolveWidth, resolveHeight, clampW, clampH, bpW, bpH, minContent, maxContent, rl, lt, applyRelative } from './layout';
+import { type Space, layoutBox, resolveEdges, resolveWidth, preferredWidth, resolveHeight, clampW, clampH, bpW, bpH, minContent, maxContent, rl, lt, applyRelative } from './layout';
 import { rootEm, parseLen, splitWS, type LenCtx } from '../css/values';
 
 type TrackSize =
@@ -334,7 +334,7 @@ export function layoutGrid(box: Box, space: Space) {
   let w: number;
   if (space.forcedW != null) w = space.forcedW;
   else {
-    const sw = resolveWidth(box, s.width, space.cbW);
+    const sw = preferredWidth(box, space.cbW, space.cbH);
     if (sw != null) w = sw;
     else if (space.shrink || box.outer === 'inline' || box.isPositioned || box.el?.localName === 'button') {
       const avail = (space.availW ?? space.cbW) - box.ml - box.mr;
@@ -375,10 +375,10 @@ export function layoutGrid(box: Box, space: Space) {
   const areaW = (it: GItem) => { const e = Math.min(colSizes.length, it.col + it.colSpan); return colPos[e - 1] + colSizes[e - 1] - colPos[it.col]; };
   // lay out items at their column widths to get heights
   const justifyOf = (b: Box) => { let j = b.style.justifySelf; if (j === 'auto') j = jItems; return j === 'normal' ? (b.inner === 'replaced' ? 'start' : 'stretch') : j; };
-  const alignOfG = (b: Box) => { let a = b.style.alignSelf; if (a === 'auto') a = s.alignItems; return a === 'normal' ? (b.inner === 'replaced' && b.style.aspectRatio != null ? 'start' : 'stretch') : a; };
+  const alignOfG = (b: Box) => { let a = b.style.alignSelf; if (a === 'auto') a = s.alignItems; return a === 'normal' ? (b.style.aspectRatio != null ? 'start' : 'stretch') : a; };
   const itemW = (it: GItem) => {
     const b = it.box; const aw = areaW(it);
-    const sw = resolveWidth(b, b.style.width, aw);
+    const sw = preferredWidth(b, aw, null);
     if (sw != null) return clampW(b, sw, aw);
     const j = justifyOf(b);
     if (j === 'stretch' && b.style.marginLeft !== 'auto' && b.style.marginRight !== 'auto') return clampW(b, aw - b.ml - b.mr, aw);

@@ -81,6 +81,23 @@ export function resolveHeight(box: Box, v: SizeVal, cbH: number | null): number 
   return box.style.boxSizing === 'border-box' ? Math.max(px, bpH(box)) : px + bpH(box);
 }
 
+/** The width a box asks for: its `width`, or what its `aspect-ratio` makes of its height; null for auto. */
+export function preferredWidth(box: Box, cbW: number, cbH: number | null): number | null {
+  const s = box.style;
+  if (s.width !== 'auto' || s.aspectRatio == null || box.inner === 'replaced') return resolveWidth(box, s.width, cbW);
+  const h = resolveHeight(box, s.height, cbH);
+  if (h == null) return null;
+  const c = clampH(box, h, cbH), border = s.boxSizing === 'border-box';
+  // (not narrower than its content, unless it scrolls or has a min-width)
+  const least = s.minWidth === 'auto' && !isScrollContainer(box) ? contentSizes(box, bpW(box)).mn : bpW(box);
+  return Math.max(least, lt((border ? c : c - bpH(box)) * s.aspectRatio) + (border ? 0 : bpW(box)));
+}
+/** The height an `aspect-ratio` gives a box whose width is known. */
+function ratioHeight(box: Box): number {
+  const border = box.style.boxSizing === 'border-box';
+  return lt((box.w - (border ? 0 : bpW(box))) / box.style.aspectRatio!) + (border ? 0 : bpH(box));
+}
+
 export function clampW(box: Box, w: number, cbW: number) {
   const s = box.style;
   const mx = resolveWidth(box, s.maxWidth, cbW, true);
@@ -133,6 +150,8 @@ function intrinsic(box: Box) {
     box.minContent = box.maxContent = clampIntrinsic(box, w);
     return;
   }
+  const byRatio = s.aspectRatio != null ? preferredWidth(box, 0, null) : null;
+  if (byRatio != null && s.width === 'auto') { box.minContent = box.maxContent = clampIntrinsic(box, byRatio); return; }
   const { mn, mx } = contentSizes(box, bp);
   box.minContent = clampIntrinsic(box, mn);
   box.maxContent = clampIntrinsic(box, Math.max(mn, mx));
@@ -324,6 +343,14 @@ function layoutBoxReal(box: Box, space: Space): void {
     case 'table': layoutTable(box, space); break;
     default: layoutFlowBox(box, space);
   }
+  // (a box that has a height by its ratio holds its content in that, like one with a height of its own)
+  if (box.style.aspectRatio != null && space.forcedH == null && (box.inner === 'flex' || box.inner === 'grid') && resolveHeight(box, box.style.height, space.cbH) == null) {
+    const h = clampH(box, ratioHeight(box), space.cbH);
+    if (h > box.h + 0.01 || (h < box.h - 0.01 && isScrollContainer(box))) {
+      resolveEdges(box, space.cbW);
+      if (box.inner === 'flex') layoutFlex(box, { ...space, forcedH: h }); else layoutGrid(box, { ...space, forcedH: h });
+    }
+  }
   if (box.inner === 'flex') staticInContainer(box, box.style.flexDirection.startsWith('row')); else if (box.inner === 'grid') staticInContainer(box, null);
   box.isScroller = isScrollContainer(box);
   layoutAbsChildren(box);
@@ -352,7 +379,7 @@ export function computeBlockWidth(box: Box, space: Space): number {
   const s = box.style;
   if (space.forcedW != null) return space.forcedW;
   const cbW = space.cbW;
-  let w = resolveWidth(box, s.width, cbW);
+  let w = preferredWidth(box, cbW, space.cbH);
   if (w == null) {
     // (a button is as wide as its content even as a block)
     if (space.shrink || box.outer === 'inline' || s.float !== 'none' || box.el?.localName === 'button') {
@@ -395,7 +422,7 @@ function layoutFlowBox(box: Box, space: Space) {
   else if (outer) { outer.x = ox; outer.y = oy; }
   let h = specH ?? contentH + bpH(box);
   if (specH == null && s.aspectRatio != null && space.forcedH == null) {
-    h = Math.max(h, lt((box.w - (s.boxSizing === 'border-box' ? 0 : bpW(box))) / s.aspectRatio) + (s.boxSizing === 'border-box' ? 0 : bpH(box)));
+    h = isScrollContainer(box) ? ratioHeight(box) : Math.max(h, ratioHeight(box));
   }
   if (space.forcedH == null) {
     const own = h;
@@ -627,7 +654,7 @@ export function layoutAbs(a: Box, cb: Box, padW: number, padH: number) {
   const T = s.top === 'auto' ? null : rl(s.top, padH);
   const B = s.bottom === 'auto' ? null : rl(s.bottom, padH);
   // width
-  let w = resolveWidth(a, s.width, padW);
+  let w = preferredWidth(a, padW, padH);
   const autoML = s.marginLeft === 'auto', autoMR = s.marginRight === 'auto';
   if (w == null) {
     if (L != null && R != null) w = padW - L - R - a.ml - a.mr;

@@ -2,7 +2,7 @@
 
 import { viewRoot } from '../host';
 import { Box, buildGen, type Edge } from './box';
-import { layoutGen, type Space, layoutBox, resolveEdges, resolveWidth, resolveHeight, clampW, clampH, bpW, bpH, minContent, maxContent, lt } from './layout';
+import { layoutGen, type Space, layoutBox, resolveEdges, resolveWidth, resolveHeight, clampW, clampH, bpW, bpH, contentMin, maxContent, lt } from './layout';
 
 interface Cell { box: Box; row: number; col: number; colSpan: number; rowSpan: number }
 
@@ -120,6 +120,22 @@ export function collapsedHalf(w: number, more: boolean): number {
   return wholeHalves ? (more ? Math.ceil(w / 2) : Math.floor(w / 2)) : w / 2;
 }
 
+let byMax: boolean | null = null;
+/** How a table that is narrower than its columns would like shares its width: Chrome gives each column its least width
+ * and a part of what it lacks, WebKit gives each a share by its widest, and no less than its least. */
+function sharesByMax(): boolean {
+  if (byMax === null) {
+    const h = document.createElement('div');
+    h.style.cssText = 'all:initial;display:block;position:absolute;visibility:hidden';
+    const i = (w: number, n: number) => `<div style="display:flex;flex-wrap:wrap">${`<i style="width:${w}px;height:1px"></i>`.repeat(n)}</div>`;
+    h.innerHTML = `<table style="border-spacing:0;width:150px"><tr><td style="padding:0">${i(20, 5)}</td><td style="padding:0">${i(50, 2)}</td></tr></table>`;
+    viewRoot().append(h);
+    byMax = Math.abs(h.querySelector('td')!.getBoundingClientRect().width - 75) < 1;
+    h.remove();
+  }
+  return byMax;
+}
+
 /** Widest top/right/bottom/left border along the table's outer edges. */
 export function collapsedOuterEdges(t: Box): [number, number, number, number] {
   const g = collect(t), { rows, cells, nCols } = g;
@@ -139,23 +155,25 @@ function spacing(t: Box) { return t.style.borderCollapse === 'collapse' ? [0, 0]
 
 function columnWidths(t: Box, cells: Cell[], nCols: number) {
   const mins = new Array(nCols).fill(0), maxs = new Array(nCols).fill(0);
-  const fixed = new Array(nCols).fill(false);
+  const fixed = new Array(nCols).fill(false), given = new Array(nCols).fill(0);
   for (const c of cells) {
     resolveEdges(c.box, 0);
     if (c.colSpan !== 1) continue;
-    const mn = minContent(c.box), mx = maxContent(c.box);
+    const mn = contentMin(c.box), mx = Math.max(mn, maxContent(c.box));
     mins[c.col] = Math.max(mins[c.col], mn);
     maxs[c.col] = Math.max(maxs[c.col], mx);
     const w = c.box.style.width;
-    if (typeof w === 'number') { const px = resolveWidth(c.box, w, 0)!; maxs[c.col] = Math.max(mins[c.col], px); fixed[c.col] = true; }
+    if (typeof w === 'number') { given[c.col] = Math.max(given[c.col], mn, resolveWidth(c.box, w, 0)!); fixed[c.col] = true; }
   }
+  // (a column with a cell of a given width is that wide, whatever its other cells could use)
+  for (let i = 0; i < nCols; i++) if (fixed[i]) maxs[i] = given[i];
   for (const c of cells) {
     if (c.colSpan === 1) continue;
     const span = [...Array(c.colSpan).keys()].map(k => c.col + k).filter(k => k < nCols);
     const [hs] = spacing(t);
     const curMin = span.reduce((a, k) => a + mins[k], 0) + hs * (span.length - 1);
     const curMax = span.reduce((a, k) => a + maxs[k], 0) + hs * (span.length - 1);
-    const mn = minContent(c.box), mx = maxContent(c.box);
+    const mn = contentMin(c.box), mx = Math.max(mn, maxContent(c.box));
     if (mn > curMin) for (const k of span) mins[k] += (mn - curMin) / span.length;
     if (mx > curMax) for (const k of span) maxs[k] += (mx - curMax) / span.length;
   }
@@ -198,8 +216,20 @@ export function layoutTable(t: Box, space: Space) {
     for (let i = 0; i < nCols; i++) cols[i] = maxs[i];
     for (const i of basis) cols[i] += total > 0 ? (extra * maxs[i]) / total : extra / basis.length;
   } else if (avail >= sumMin) {
-    const r = sumMax - sumMin > 0 ? (avail - sumMin) / (sumMax - sumMin) : 0;
-    for (let i = 0; i < nCols; i++) cols[i] = mins[i] + (maxs[i] - mins[i]) * r;
+    // (columns with a given width have it before the others get more than their least)
+    let left = avail - sumMin;
+    for (const given of [true, false]) {
+      const of = [...Array(nCols).keys()].filter(i => fixed[i] === given);
+      const lack = of.reduce((a, i) => a + maxs[i] - mins[i], 0), r = lack > 0 ? Math.min(1, left / lack) : 0;
+      if (!given && left > 0 && sharesByMax()) {
+        let room = left + of.reduce((a, i) => a + mins[i], 0), total = of.reduce((a, i) => a + maxs[i], 0);
+        for (const i of of) { cols[i] = total > 0 ? Math.max(mins[i], (room * maxs[i]) / total) : mins[i]; room -= cols[i]; total -= maxs[i]; }
+        // (what the least widths took too much comes off the columns wider than theirs)
+        let over = of.reduce((a, i) => a + cols[i] - mins[i], 0);
+        for (const i of of.reverse()) if (room < 0 && over > 0) { const d = cols[i] - mins[i], cut = (room * d) / over; cols[i] += cut; room -= cut; over -= d; }
+      } else for (const i of of) cols[i] = mins[i] + (maxs[i] - mins[i]) * r;
+      left -= lack * r;
+    }
   } else for (let i = 0; i < nCols; i++) cols[i] = mins[i];
   for (let i = 0; i < nCols; i++) cols[i] = lt(cols[i]);
   // (what rounding leaves goes to the last column)

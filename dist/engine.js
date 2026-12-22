@@ -25653,8 +25653,10 @@ function measureInline(box2) {
       }
     }
     if (t.k === "text" && t.space && collapses(t.style)) {
-      min = Math.max(min, word);
-      word = 0;
+      if (wraps(t.style)) {
+        min = Math.max(min, word);
+        word = 0;
+      } else if (!trailing.has(i)) word += w;
       continue;
     }
     word += t.k === "atomic" ? wmin : t.k === "text" ? anywhere ? wmin : t.we ?? w : w;
@@ -25720,7 +25722,7 @@ function layoutFlex(box2, space) {
   let w;
   if (space.forcedW != null) w = space.forcedW;
   else {
-    const sw = resolveWidth(box2, s.width, space.cbW);
+    const sw = preferredWidth(box2, space.cbW, space.cbH);
     if (sw != null) w = sw;
     else if (space.shrink || box2.outer === "inline" || box2.isPositioned || s.float !== "none" || box2.el?.localName === "button") {
       const avail = (space.availW ?? space.cbW) - box2.ml - box2.mr;
@@ -25783,7 +25785,7 @@ function layoutFlex(box2, space) {
     }
     const content = basis === "content" || typeof basis === "object" && basis && "pct" in basis && mainSize == null && !row;
     if (base == null && !content) {
-      const main = row ? resolveWidth(c, cs.width, cw) : resolveHeight(c, cs.height, percentHBasis);
+      const main = row ? preferredWidth(c, cw, ch) : resolveHeight(c, cs.height, percentHBasis);
       if (main != null) base = main;
     }
     if (base == null) {
@@ -25810,7 +25812,7 @@ function layoutFlex(box2, space) {
           layoutBox(c, { cbW: cw, cbH: null, forcedW: crossW });
           least = c.h;
         }
-        const specified = row ? resolveWidth(c, cs.width, cw) : resolveHeight(c, cs.height, percentHBasis);
+        const specified = row ? preferredWidth(c, cw, ch) : resolveHeight(c, cs.height, percentHBasis);
         if (specified != null) least = Math.min(least, specified);
         if (mx != null) least = Math.min(least, mx);
         it.minMain = least;
@@ -26042,7 +26044,7 @@ function alignOf(c, alignItems) {
 }
 function itemCrossSizeForMeasure(c, cw, alignItems) {
   const cs = c.style;
-  const w = resolveWidth(c, cs.width, cw);
+  const w = preferredWidth(c, cw, null);
   if (w != null) return clampW(c, w, cw);
   const al = alignOf(c, alignItems);
   if (al === "stretch" && cs.marginLeft !== "auto" && cs.marginRight !== "auto") return clampW(c, cw - c.ml - c.mr, cw);
@@ -26499,7 +26501,7 @@ function layoutGrid(box2, space) {
   let w;
   if (space.forcedW != null) w = space.forcedW;
   else {
-    const sw = resolveWidth(box2, s.width, space.cbW);
+    const sw = preferredWidth(box2, space.cbW, space.cbH);
     if (sw != null) w = sw;
     else if (space.shrink || box2.outer === "inline" || box2.isPositioned || box2.el?.localName === "button") {
       const avail = (space.availW ?? space.cbW) - box2.ml - box2.mr;
@@ -26567,12 +26569,12 @@ function layoutGrid(box2, space) {
   const alignOfG = (b) => {
     let a = b.style.alignSelf;
     if (a === "auto") a = s.alignItems;
-    return a === "normal" ? b.inner === "replaced" && b.style.aspectRatio != null ? "start" : "stretch" : a;
+    return a === "normal" ? b.style.aspectRatio != null ? "start" : "stretch" : a;
   };
   const itemW = (it) => {
     const b = it.box;
     const aw = areaW(it);
-    const sw = resolveWidth(b, b.style.width, aw);
+    const sw = preferredWidth(b, aw, null);
     if (sw != null) return clampW(b, sw, aw);
     const j = justifyOf(b);
     if (j === "stretch" && b.style.marginLeft !== "auto" && b.style.marginRight !== "auto") return clampW(b, aw - b.ml - b.mr, aw);
@@ -26892,6 +26894,19 @@ function resolveHeight(box2, v, cbH) {
   const px2 = rl(l, cbH ?? 0);
   return box2.style.boxSizing === "border-box" ? Math.max(px2, bpH(box2)) : px2 + bpH(box2);
 }
+function preferredWidth(box2, cbW, cbH) {
+  const s = box2.style;
+  if (s.width !== "auto" || s.aspectRatio == null || box2.inner === "replaced") return resolveWidth(box2, s.width, cbW);
+  const h = resolveHeight(box2, s.height, cbH);
+  if (h == null) return null;
+  const c = clampH(box2, h, cbH), border = s.boxSizing === "border-box";
+  const least = s.minWidth === "auto" && !isScrollContainer(box2) ? contentSizes(box2, bpW(box2)).mn : bpW(box2);
+  return Math.max(least, lt((border ? c : c - bpH(box2)) * s.aspectRatio) + (border ? 0 : bpW(box2)));
+}
+function ratioHeight(box2) {
+  const border = box2.style.boxSizing === "border-box";
+  return lt((box2.w - (border ? 0 : bpW(box2))) / box2.style.aspectRatio) + (border ? 0 : bpH(box2));
+}
 function clampW(box2, w, cbW) {
   const s = box2.style;
   const mx = resolveWidth(box2, s.maxWidth, cbW, true);
@@ -26945,6 +26960,11 @@ function intrinsic(box2) {
   if (typeof s.width === "number" || typeof s.width === "object" && s.width && "px" in s.width && s.width.pct === 0) {
     const w = resolveWidth(box2, s.width, 0);
     box2.minContent = box2.maxContent = clampIntrinsic(box2, w);
+    return;
+  }
+  const byRatio = s.aspectRatio != null ? preferredWidth(box2, 0, null) : null;
+  if (byRatio != null && s.width === "auto") {
+    box2.minContent = box2.maxContent = clampIntrinsic(box2, byRatio);
     return;
   }
   const { mn, mx } = contentSizes(box2, bp);
@@ -27232,6 +27252,14 @@ function layoutBoxReal(box2, space) {
     default:
       layoutFlowBox(box2, space);
   }
+  if (box2.style.aspectRatio != null && space.forcedH == null && (box2.inner === "flex" || box2.inner === "grid") && resolveHeight(box2, box2.style.height, space.cbH) == null) {
+    const h = clampH(box2, ratioHeight(box2), space.cbH);
+    if (h > box2.h + 0.01 || h < box2.h - 0.01 && isScrollContainer(box2)) {
+      resolveEdges(box2, space.cbW);
+      if (box2.inner === "flex") layoutFlex(box2, { ...space, forcedH: h });
+      else layoutGrid(box2, { ...space, forcedH: h });
+    }
+  }
   if (box2.inner === "flex") staticInContainer(box2, box2.style.flexDirection.startsWith("row"));
   else if (box2.inner === "grid") staticInContainer(box2, null);
   box2.isScroller = isScrollContainer(box2);
@@ -27254,7 +27282,7 @@ function computeBlockWidth(box2, space) {
   const s = box2.style;
   if (space.forcedW != null) return space.forcedW;
   const cbW = space.cbW;
-  let w = resolveWidth(box2, s.width, cbW);
+  let w = preferredWidth(box2, cbW, space.cbH);
   if (w == null) {
     if (space.shrink || box2.outer === "inline" || s.float !== "none" || box2.el?.localName === "button") {
       const avail = (space.availW ?? cbW) - box2.ml - box2.mr;
@@ -27306,7 +27334,7 @@ function layoutFlowBox(box2, space) {
   }
   let h = specH ?? contentH + bpH(box2);
   if (specH == null && s.aspectRatio != null && space.forcedH == null) {
-    h = Math.max(h, lt((box2.w - (s.boxSizing === "border-box" ? 0 : bpW(box2))) / s.aspectRatio) + (s.boxSizing === "border-box" ? 0 : bpH(box2)));
+    h = isScrollContainer(box2) ? ratioHeight(box2) : Math.max(h, ratioHeight(box2));
   }
   if (space.forcedH == null) {
     const own3 = h;
@@ -27552,7 +27580,7 @@ function layoutAbs(a, cb, padW, padH) {
   const R = s.right === "auto" ? null : rl(s.right, padW);
   const T = s.top === "auto" ? null : rl(s.top, padH);
   const B = s.bottom === "auto" ? null : rl(s.bottom, padH);
-  let w = resolveWidth(a, s.width, padW);
+  let w = preferredWidth(a, padW, padH);
   const autoML = s.marginLeft === "auto", autoMR = s.marginRight === "auto";
   if (w == null) {
     if (L != null && R != null) w = padW - L - R - a.ml - a.mr;
@@ -27789,6 +27817,19 @@ function collapsedHalf(w, more) {
   }
   return wholeHalves ? more ? Math.ceil(w / 2) : Math.floor(w / 2) : w / 2;
 }
+var byMax = null;
+function sharesByMax() {
+  if (byMax === null) {
+    const h = document.createElement("div");
+    h.style.cssText = "all:initial;display:block;position:absolute;visibility:hidden";
+    const i = (w, n) => `<div style="display:flex;flex-wrap:wrap">${`<i style="width:${w}px;height:1px"></i>`.repeat(n)}</div>`;
+    h.innerHTML = `<table style="border-spacing:0;width:150px"><tr><td style="padding:0">${i(20, 5)}</td><td style="padding:0">${i(50, 2)}</td></tr></table>`;
+    viewRoot().append(h);
+    byMax = Math.abs(h.querySelector("td").getBoundingClientRect().width - 75) < 1;
+    h.remove();
+  }
+  return byMax;
+}
 function collapsedOuterEdges(t) {
   const g = collect(t), { rows, cells, nCols } = g;
   if (!cells.length) return [t.style.borderTopWidth, t.style.borderRightWidth, t.style.borderBottomWidth, t.style.borderLeftWidth];
@@ -27807,27 +27848,27 @@ function spacing(t) {
 }
 function columnWidths(t, cells, nCols) {
   const mins = new Array(nCols).fill(0), maxs = new Array(nCols).fill(0);
-  const fixed = new Array(nCols).fill(false);
+  const fixed = new Array(nCols).fill(false), given = new Array(nCols).fill(0);
   for (const c of cells) {
     resolveEdges(c.box, 0);
     if (c.colSpan !== 1) continue;
-    const mn = minContent(c.box), mx = maxContent(c.box);
+    const mn = contentMin(c.box), mx = Math.max(mn, maxContent(c.box));
     mins[c.col] = Math.max(mins[c.col], mn);
     maxs[c.col] = Math.max(maxs[c.col], mx);
     const w = c.box.style.width;
     if (typeof w === "number") {
-      const px2 = resolveWidth(c.box, w, 0);
-      maxs[c.col] = Math.max(mins[c.col], px2);
+      given[c.col] = Math.max(given[c.col], mn, resolveWidth(c.box, w, 0));
       fixed[c.col] = true;
     }
   }
+  for (let i = 0; i < nCols; i++) if (fixed[i]) maxs[i] = given[i];
   for (const c of cells) {
     if (c.colSpan === 1) continue;
     const span = [...Array(c.colSpan).keys()].map((k) => c.col + k).filter((k) => k < nCols);
     const [hs] = spacing(t);
     const curMin = span.reduce((a, k) => a + mins[k], 0) + hs * (span.length - 1);
     const curMax = span.reduce((a, k) => a + maxs[k], 0) + hs * (span.length - 1);
-    const mn = minContent(c.box), mx = maxContent(c.box);
+    const mn = contentMin(c.box), mx = Math.max(mn, maxContent(c.box));
     if (mn > curMin) for (const k of span) mins[k] += (mn - curMin) / span.length;
     if (mx > curMax) for (const k of span) maxs[k] += (mx - curMax) / span.length;
   }
@@ -27868,8 +27909,27 @@ function layoutTable(t, space) {
     for (let i = 0; i < nCols; i++) cols[i] = maxs[i];
     for (const i of basis) cols[i] += total > 0 ? extra * maxs[i] / total : extra / basis.length;
   } else if (avail >= sumMin) {
-    const r = sumMax - sumMin > 0 ? (avail - sumMin) / (sumMax - sumMin) : 0;
-    for (let i = 0; i < nCols; i++) cols[i] = mins[i] + (maxs[i] - mins[i]) * r;
+    let left = avail - sumMin;
+    for (const given of [true, false]) {
+      const of = [...Array(nCols).keys()].filter((i) => fixed[i] === given);
+      const lack = of.reduce((a, i) => a + maxs[i] - mins[i], 0), r = lack > 0 ? Math.min(1, left / lack) : 0;
+      if (!given && left > 0 && sharesByMax()) {
+        let room = left + of.reduce((a, i) => a + mins[i], 0), total = of.reduce((a, i) => a + maxs[i], 0);
+        for (const i of of) {
+          cols[i] = total > 0 ? Math.max(mins[i], room * maxs[i] / total) : mins[i];
+          room -= cols[i];
+          total -= maxs[i];
+        }
+        let over2 = of.reduce((a, i) => a + cols[i] - mins[i], 0);
+        for (const i of of.reverse()) if (room < 0 && over2 > 0) {
+          const d = cols[i] - mins[i], cut2 = room * d / over2;
+          cols[i] += cut2;
+          room -= cut2;
+          over2 -= d;
+        }
+      } else for (const i of of) cols[i] = mins[i] + (maxs[i] - mins[i]) * r;
+      left -= lack * r;
+    }
   } else for (let i = 0; i < nCols; i++) cols[i] = mins[i];
   for (let i = 0; i < nCols; i++) cols[i] = lt(cols[i]);
   const rest = avail - cols.reduce((a, c) => a + c, 0);

@@ -708,7 +708,11 @@ function measureInline(box: Box): { min: number; max: number } {
       if (t.k === 'text') { if (segBox !== t.box) { flush(); segBox = t.box; } seg += w; }
       else { flush(); cur += w; }
     }
-    if (t.k === 'text' && t.space && collapses(t.style)) { min = Math.max(min, word); word = 0; continue; }
+    if (t.k === 'text' && t.space && collapses(t.style)) {
+      // (no line may break at a space in text that does not wrap)
+      if (wraps(t.style)) { min = Math.max(min, word); word = 0; } else if (!trailing.has(i)) word += w;
+      continue;
+    }
     word += t.k === 'atomic' ? wmin : t.k === 'text' ? (anywhere ? wmin : (t.we ?? w)) : w;
     if (t.k === 'atomic' || canBreakAfter(toks, i) || anywhere) { min = Math.max(min, word); word = 0; }
   }

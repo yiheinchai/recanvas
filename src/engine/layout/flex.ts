@@ -1,7 +1,7 @@
 // Flexbox layout (CSS Flexible Box Layout Module Level 1, simplified where unused).
 
 import { Box } from './box';
-import { type Space, layoutBox, resolveEdges, resolveWidth, resolveHeight, clampW, clampH, bpW, bpH, minContent, contentMin, maxContent, rl, lt, applyRelative } from './layout';
+import { type Space, layoutBox, resolveEdges, resolveWidth, preferredWidth, resolveHeight, clampW, clampH, bpW, bpH, minContent, contentMin, maxContent, rl, lt, applyRelative } from './layout';
 import type { SizeVal } from '../css/computed';
 import { resolveLen } from '../css/values';
 
@@ -64,7 +64,7 @@ export function layoutFlex(box: Box, space: Space) {
   let w: number;
   if (space.forcedW != null) w = space.forcedW;
   else {
-    const sw = resolveWidth(box, s.width, space.cbW);
+    const sw = preferredWidth(box, space.cbW, space.cbH);
     if (sw != null) w = sw;
     else if (space.shrink || box.outer === 'inline' || box.isPositioned || s.float !== 'none' || box.el?.localName === 'button') {
       const avail = (space.availW ?? space.cbW) - box.ml - box.mr;
@@ -115,7 +115,7 @@ export function layoutFlex(box: Box, space: Space) {
     // (a percentage of a height that is not known yet is the content's height)
     const content = basis === 'content' || (typeof basis === 'object' && basis && 'pct' in basis && mainSize == null && !row);
     if (base == null && !content) {
-      const main = row ? resolveWidth(c, cs.width, cw) : resolveHeight(c, cs.height, percentHBasis);
+      const main = row ? preferredWidth(c, cw, ch) : resolveHeight(c, cs.height, percentHBasis);
       if (main != null) base = main;
     }
     if (base == null) {
@@ -145,7 +145,7 @@ export function layoutFlex(box: Box, space: Space) {
           layoutBox(c, { cbW: cw, cbH: null, forcedW: crossW });
           least = c.h;
         }
-        const specified = row ? resolveWidth(c, cs.width, cw) : resolveHeight(c, cs.height, percentHBasis);
+        const specified = row ? preferredWidth(c, cw, ch) : resolveHeight(c, cs.height, percentHBasis);
         if (specified != null) least = Math.min(least, specified);
         if (mx != null) least = Math.min(least, mx);
         it.minMain = least;
@@ -355,7 +355,7 @@ export function alignOf(c: Box, alignItems: string): string {
 /** Width used when measuring a column-flex item's height before stretching. */
 function itemCrossSizeForMeasure(c: Box, cw: number, alignItems: string): number {
   const cs = c.style;
-  const w = resolveWidth(c, cs.width, cw);
+  const w = preferredWidth(c, cw, null);
   if (w != null) return clampW(c, w, cw);
   const al = alignOf(c, alignItems);
   if (al === 'stretch' && cs.marginLeft !== 'auto' && cs.marginRight !== 'auto') return clampW(c, cw - c.ml - c.mr, cw);
