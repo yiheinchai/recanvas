@@ -526,7 +526,7 @@ export class CElement extends CNode {
   private _classList?: ClassList;
   private _dataset?: DOMStringMap;
   // image state
-  _img?: { src: string; bitmap: CanvasImageSource | null; w: number; h: number; failed: boolean };
+  _img?: { src: string; x: number; bitmap: CanvasImageSource | null; w: number; h: number; failed: boolean };
 
   constructor(tag: string, ns = HTML_NS) {
     super(ELEMENT_NODE);
@@ -594,6 +594,7 @@ export class CElement extends CNode {
   get labels(): CElement[] { const id = this.id; const out: CElement[] = []; if (id) out.push(...(cdoc.querySelectorAll(`label[for="${cssEscape(id)}"]`) as CElement[])); const l = this.closest('label'); if (l && !out.includes(l)) out.push(l); return out; }
   get naturalWidth() { return this._img?.w ?? 0; }
   get naturalHeight() { return this._img?.h ?? 0; }
+  get currentSrc() { return this._img?.src ?? ''; }
   get complete() { return !!this._img && (!!this._img.bitmap || this._img.failed); }
   get width(): number { if (this.localName === 'canvas') return canvasSize(this, 'width', 300); if (this.localName === 'img') { const r = host?.rectOf(this); return r ? Math.round(r.width) : (parseInt(this.getAttribute('width') || '0', 10) || 0); } return parseInt(this.getAttribute('width') || '0', 10) || 0; }
   get height(): number { if (this.localName === 'canvas') return canvasSize(this, 'height', 150); if (this.localName === 'img') { const r = host?.rectOf(this); return r ? Math.round(r.height) : (parseInt(this.getAttribute('height') || '0', 10) || 0); } return parseInt(this.getAttribute('height') || '0', 10) || 0; }
@@ -795,7 +796,7 @@ export class CElement extends CNode {
   attrChanged(k: string, oldV: string | null = null, newV: string | null = null) {
     mirrorHooks.mark?.(this, 1);
     treeHooks.attr?.(this, k, oldV);
-    if (k === 'src' && this.localName === 'img') imageHooks.load?.(this);
+    if (this.localName === 'img' ? k === 'src' || k === 'srcset' || k === 'sizes' : this.localName === 'source' && this.parentNode?.localName === 'picture') for (const i of this.localName === 'img' ? [this] : this.parentNode!.children) if (i.localName === 'img') imageHooks.load?.(i);
     if (k === 'value' && this.localName === 'input' && this._value == null) host?.invalidateLayout(this);
     if (host) host.attrInvalidate(this, k, oldV, newV);
   }

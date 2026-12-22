@@ -77,3 +77,29 @@ test('the rows and cells of a table', async ({ page, log }) => {
   });
   expect(got).toBe(JSON.stringify([[['h'], ['1', '2'], ['3'], ['first', 'new']], 4, 2, 1, 1, 1, 1, null, 'c', 2, 3]));
 });
+test('observers of size and of what is on screen', async ({ page, log }) => {
+  await log();
+  const got = await page.evaluate(async () => {
+    const at = document.querySelector('h1, h2')!.parentElement!, wait = () => new Promise(r => setTimeout(r, 120));
+    at.insertAdjacentHTML('beforeend', '<div id="o" style="width:100px;height:20px"></div><div id="far" style="margin-top:3000px;height:10px"></div>');
+    const o = document.getElementById('o')!, far = document.getElementById('far')!, sizes: number[] = [], seen: boolean[] = [];
+    const ro = new ResizeObserver(l => sizes.push(l[0].contentRect.width)), io = new IntersectionObserver(l => seen.push(l[0].isIntersecting));
+    ro.observe(o); io.observe(far); await wait();
+    o.style.width = '60px'; far.scrollIntoView(); await wait();
+    ro.disconnect(); io.disconnect(); o.style.width = '10px'; scrollTo(0, 0); await wait();
+    o.remove(); far.remove();
+    return JSON.stringify([sizes, seen]);
+  });
+  expect(got).toBe('[[100,60],[false,true]]');
+});
+test('units of the window', async ({ page, log }) => {
+  await log();
+  const got = await page.evaluate(() => {
+    const at = document.querySelector('h1, h2')!.parentElement!;
+    at.insertAdjacentHTML('beforeend', '<div id="u"><i style="display:block;height:50dvh;width:25svw"></i><i style="display:block;height:10lvh;width:5vmin"></i></div>');
+    const u = document.getElementById('u')!, r = Array.from(u.children, e => { const q = e.getBoundingClientRect(); return [q.width / innerWidth, q.height / innerHeight]; });
+    u.remove();
+    return r.flat().map(v => v.toFixed(3)).join(' ');
+  });
+  expect(got).toBe('0.250 0.500 0.036 0.100');
+});

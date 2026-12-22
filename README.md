@@ -119,28 +119,27 @@ style sheet. Without it the page draws on the main thread, or in the fallback fo
 4. **Painting** records drawing operations. A worker replays them into canvas tiles, and parts that move get canvases of
    their own, so scrolling and transforms are composited by the browser.
 5. **Input** arrives on the canvas, is hit-tested, and is dispatched through the tree as DOM events. Text fields use a real
-   hidden field under the caret, so on-screen keyboards, input methods and password managers have something to talk to.
+   hidden field under the caret, so that on-screen keyboards and input methods have something to talk to.
 6. **The page itself** scrolls natively. The canvases follow.
-
-@@SIZE@@
 
 ## What is supported
 
-Everything here is drawn by both renderers in [test/features](test/features/cases.tsx) and compared pixel by pixel, in Chromium
-and WebKit. Firefox is not tested.
+The left column is what the [feature page](test/features/cases.tsx), the examples and the [API tests](test/browser/api.spec.ts) check against the DOM, in
+Chromium and WebKit. Firefox is not tested, and the tests run in headless browsers: safe areas, short viewports and late or
+unreadable fonts are imitated, not tried on a phone or tablet.
 
 | Area | Same as the browser | Different or missing |
 | --- | --- | --- |
 | Layout | Block, inline, flex, grid (areas, `minmax`, `auto-fit`, dense), tables, floats, `position` including `fixed` and `sticky`, margin collapsing, `aspect-ratio`, `min()`/`max()`/`clamp()`, container queries, `env(safe-area-inset-*)`, `dvh`/`svh`/`lvh` | `subgrid`, multi-column, right-to-left, vertical writing, masonry, scroll snap |
-| Text | Web fonts, weights, spacing, alignment, justification, ellipsis, line clamp, `text-wrap: balance`, emoji and CJK, decoration, shadow, lists and counters, `::before`/`::after` | `::first-letter`, `::first-line`, `font-variation-settings`, the shapes of tabular figures (their width is right), underlines may sit a pixel away |
+| Text | Web fonts, weights, spacing, alignment, justification, ellipsis, line clamp, `text-wrap: balance`, emoji and CJK, decoration, shadow, lists and counters, `::before`/`::after` | `::first-letter`, `::first-line`, `font-variation-settings`, the shapes of tabular figures (their width is right), underlines may sit a pixel away. Lines with `line-height: normal` do not grow for emoji and other characters from fallback fonts |
 | Paint | Borders, radius, shadows, gradients, background images, opacity, blend modes, `filter`, `backdrop-filter`, `clip-path`, `mask`, 2D transforms, modern colour spaces | 3D transforms are flat, `background-attachment: fixed`, dashed and dotted borders are spaced a little differently |
-| SVG | Shapes, paths, gradients, patterns, markers, text, `use`, filters | Sprites in another file |
+| SVG | Shapes, paths, gradients, patterns, markers, text, `use`, clipping | `<filter>`, sprites in another file |
 | Motion | CSS transitions and `@keyframes` | `element.animate()` ends at once, `@starting-style` |
 | Selectors | `:has()`, `:is()`, `:not()`, `:nth-child(of)`, nesting, `@layer`, `@scope`, `@supports`, `@media`, `@property` | |
 | Controls | Text fields, text areas, checkboxes, radios, selects, sliders, date and file fields, `<details>`, `<dialog>`, `popover`, form validation, `FormData` | Unstyled controls have one look, not the platform's. Lists and pickers open natively |
-| Embedded | `<img>`, `<picture>`, `<canvas>` (2D and WebGL, in JSX or made by a library), `<iframe>` and `<video>`, for which the page shows real elements in place | Page content drawn over a frame or film (a play button on a video) is hidden by it, unless it is `fixed`, `sticky` or a dialog. `<audio>`, `<embed>` and `<object>` work the same way but are not tested. Broken images have no alternative text |
+| Embedded | `<img>`, `<picture>`, `srcset`, `<canvas>` (2D and WebGL, in JSX or made by a library), `<iframe>` and `<video>`, for which the page shows real elements in place | Page content drawn over a frame or film (a play button on a video) is hidden by it, unless it is `fixed`, `sticky` or a dialog. `<audio>`, `<embed>` and `<object>` work the same way but are not tested. Broken images have no alternative text |
 | React | Everything from `react-dom` that browsers use: portals, `flushSync`, form actions, Suspense, transitions, several roots, resource hints | Hydration (see above), server rendering is react-dom's |
-| DOM API | Queries, traversal, mutation, events, geometry, `Resize`/`Intersection`/`MutationObserver`, `localStorage`-style browser API untouched | Not every property of every element. `node.parentNode` of a top-level node is not `document.body`. `new Range()`, `contenteditable`, `<br>` rectangles. Clicks ignore `clip-path` |
+| DOM API | Queries, traversal, mutation, events, geometry, `Resize`/`Intersection`/`MutationObserver`, and everything outside the document tree is the browser's own | Not every property of every element. `node.parentNode` of a top-level node is not `document.body`. `new Range()`, `contenteditable`, `<br>` rectangles. Clicks ignore `clip-path` |
 
 Libraries tested in the examples: React Router, Radix UI, Headless UI, TanStack Virtual, Tailwind CSS 4.
 
@@ -149,7 +148,19 @@ Libraries tested in the examples: React Router, Radix UI, Headless UI, TanStack 
 Each [example](examples) is a small app built once and run in both modes. "Differs" is the largest share of pixels that are not
 the same (desktop and phone sizes, top and end of the page).
 
-@@EXAMPLES@@
+| Example | Written with | Chromium differs | WebKit differs |
+| --- | --- | --: | --: |
+| [plain-css](examples/plain-css) | Plain CSS, images, SVG, animations | 0.10 % | 0.11 % |
+| [css-modules](examples/css-modules) | CSS modules, an SVG chart | 0.09 % | 0.09 % |
+| [tailwind](examples/tailwind) | Tailwind CSS 4 | 0.01 % | 0.04 % |
+| [router](examples/router) | React Router, pictures | 0.01 % | 0.01 % |
+| [forms](examples/forms) | Controlled and uncontrolled fields, form actions | 0.01 % | 0.34 % |
+| [modals](examples/modals) | Portals, `<dialog>`, popovers | 0 | 0 |
+| [long-list](examples/long-list) | 2,000 rows, TanStack Virtual | 0.01 % | 0.02 % |
+| [headless](examples/headless) | Radix UI, Headless UI | 0 | 0.03 % |
+
+Each one also has interaction tests ([test/browser](test/browser)) that run the same steps in both renderers and both browsers. The limits in
+[pixels.spec.ts](test/browser/pixels.spec.ts) fail the checks if a difference grows.
 
 ## What canvas costs your users
 
@@ -173,8 +184,7 @@ If your app has to meet an accessibility standard, use the DOM.
 
 - **Find in page** can match text in the copy, but cannot show where it is.
 - **Selecting text** with the mouse or by touch, and copying it, works in text fields only.
-- **Translation, reader mode, spell checkers outside fields, ad blockers, password managers and other extensions** see no page,
-  or only the copy.
+- **Translation, reader mode, ad blockers and other extensions** see no page, or only the copy. Password managers are not tested.
 - **Search engines and link previews** see what your server sends, which for a client-rendered app is an empty page either way.
 - **Printing** gives what is on screen.
 - **Developer tools** show canvases, not your elements. Develop in DOM mode.
@@ -183,7 +193,36 @@ If your app has to meet an accessibility standard, use the DOM.
 
 ## Performance
 
-@@PERF@@
+Medians of 7 runs, taken with [`npm run perf`](perf/run.mjs) on 22 December 2026: a cloud machine with 4 virtual processors and no
+graphics card, headless Chromium 158 and WebKit 26.6, React 19.3.1, production builds. A real phone or laptop will give other
+numbers, and nothing here has been measured on one.
+
+| Time until the result is on screen, ms | Chromium, DOM | Chromium, canvas | Main thread, DOM / canvas | WebKit, DOM | WebKit, canvas |
+| --- | --: | --: | --: | --: | --: |
+| Load: a landing page | 74 | 263 | 41 / 137 | 230 | 413 |
+| Load: a list of 2,000 rows | 245 | 333 | 221 / 259 | 486 | 432 |
+| Create a table of 7,000 cells | 101 | 326 | 99 / 335 | 174 | 310 |
+| Update 6,000 cells | 90 | 291 | 90 / 283 | 151 | 247 |
+| Switch theme with 7,000 cells | 37 | 109 | 38 / 92 | 64 | 116 |
+| Open a dialog over 7,000 cells | 9 | 69 | 9 / 48 | 54 | 83 |
+| Remove 7,000 cells | 16 | 74 | 18 / 38 | 34 | 52 |
+| Filter a list of 2,000 rows | 47 | 128 | 48 / 117 | 56 | 231 |
+| Mark 2,000 rows | 98 | 257 | 115 / 298 | 228 | 366 |
+
+| Frames per second | Chromium, DOM | Chromium, canvas | Main thread ms, DOM / canvas | WebKit, DOM | WebKit, canvas |
+| --- | --: | --: | --: | --: | --: |
+| Scroll a list of 2,000 rows | 60 | 59 | 181 / 602 per s | 61 | 38 |
+| Scroll a windowed log | 60 | 60 | 10 / 16 per s | 61 | 61 |
+| React moves 300 boxes (left, top) | 60 | 59 | 228 / 759 per s | 62 | 52 |
+| React moves 300 boxes (transform) | 60 | 59 | 126 / 620 per s | 62 | 59 |
+| CSS animates 300 boxes | 60 | 60 | 162 / 710 per s | 32 | 59 |
+
+**The DOM is faster at almost everything here**: loading, creating and updating content, opening a dialog, filtering a list. Canvas
+kept up at 60 frames per second in most of the moving scenarios, at the price of a much busier main thread, and fell behind
+when scrolling a long page in WebKit. The only two results better than the DOM's are WebKit's, for loading the long list and
+for running 300 CSS animations, and headless WebKit without a graphics card is no reason to expect the same on an iPhone.
+
+Canvas also costs a download: 236 KB gzipped for the engine, in place of 62 KB for react-dom's client (a page loads the one it uses).
 
 ## Testing your app
 

@@ -1547,8 +1547,12 @@ function paintText(f: TextFrag, owner: Box) {
   if (s.textShadow !== 'none') {
     for (const sh of parseShadows(s.textShadow, s.fontSize).reverse()) {
       ctx.save();
-      ctx.shadowColor = sh.color; ctx.shadowBlur = sh.blur * env.dpr; ctx.shadowOffsetX = sh.x * env.dpr; ctx.shadowOffsetY = sh.y * env.dpr;
-      ctx.fillText(text, x, y);
+      // (only the shadow: the text that casts it is far outside, and whole even where the text itself is see-through)
+      const t = ctx.getTransform(), far = 10000;
+      ctx.shadowColor = sh.color; ctx.shadowBlur = sh.blur * Math.hypot(t.a, t.b);
+      ctx.shadowOffsetX = t.a * (sh.x + far) + t.c * sh.y; ctx.shadowOffsetY = t.b * (sh.x + far) + t.d * sh.y;
+      ctx.fillStyle = '#000';
+      ctx.fillText(text, x - far, y);
       ctx.restore();
     }
   }

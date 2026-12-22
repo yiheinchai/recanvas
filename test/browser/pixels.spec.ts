@@ -57,13 +57,13 @@ for (const [name, limit] of Object.entries(EXAMPLE_LIMIT)) for (const [size, wh]
 /** Features that are not drawn as the browser draws them (the README lists them). */
 const DIFFERENT: Record<'both' | 'chromium' | 'webkit', string[]> = {
   both: ['Grid: subgrid', 'Right-to-left layout', 'Right-to-left text', 'Multiple columns', 'First letter and first line', '3D transforms and perspective', 'Date and file fields', 'Underline styles and offset',
-    'Vertical writing', 'Slider, progress, meter', 'Border styles', 'Weights, styles, decoration', 'Outline and focus ring', 'Unstyled fields and buttons', 'Shadow, stroke, gradient text'],
+    'Vertical writing', 'Slider, progress, meter', 'Border styles', 'Weights, styles, decoration', 'Outline and focus ring', 'Unstyled fields and buttons'],
   chromium: [],
   webkit: ['Placeholder, password, number', 'Details and summary', 'Tick boxes and radio buttons', 'Horizontal rule and iframe border', 'Table: collapsed borders, spans', 'Background images: size, position, repeat', 'Filters', 'Table: separate borders, caption'],
 };
 test('CSS features', async ({ browser, browserName }) => {
   test.setTimeout(90_000);
-  const size = { width: 1100, height: 2300 }, shots: Shot[] = [];
+  const size = { width: 1100, height: 2600 }, shots: Shot[] = [];
   for (const renderer of ['dom', 'canvas']) {
     const page = await browser.newPage();
     shots.push(await shoot(page, `${FEATURES}/features/`, renderer, size));

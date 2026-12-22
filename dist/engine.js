@@ -16642,6 +16642,9 @@ var CElement = class _CElement extends CNode2 {
   get naturalHeight() {
     return this._img?.h ?? 0;
   }
+  get currentSrc() {
+    return this._img?.src ?? "";
+  }
   get complete() {
     return !!this._img && (!!this._img.bitmap || this._img.failed);
   }
@@ -17021,7 +17024,9 @@ var CElement = class _CElement extends CNode2 {
   attrChanged(k, oldV = null, newV = null) {
     mirrorHooks.mark?.(this, 1);
     treeHooks.attr?.(this, k, oldV);
-    if (k === "src" && this.localName === "img") imageHooks.load?.(this);
+    if (this.localName === "img" ? k === "src" || k === "srcset" || k === "sizes" : this.localName === "source" && this.parentNode?.localName === "picture") {
+      for (const i of this.localName === "img" ? [this] : this.parentNode.children) if (i.localName === "img") imageHooks.load?.(i);
+    }
     if (k === "value" && this.localName === "input" && this._value == null) host?.invalidateLayout(this);
     if (host) host.attrInvalidate(this, k, oldV, newV);
   }
@@ -17597,6 +17602,553 @@ var CDocument = class {
 };
 var cdoc = new CDocument();
 var appDocument = () => cdoc.documentElement.parentNode === cdoc ? cdoc : document;
+
+var rootEm = { px: 16 };
+var viewportUnits = { used: false };
+var viewport = {
+  /** The initial containing block: what `html { height: 100% }` is. */
+  w: 0,
+  h: 0,
+  /** What `position: fixed` boxes are placed in. */
+  fixedW: 0,
+  fixedH: 0,
+  /** 100 of each viewport unit. */
+  units: {},
+  env: null,
+  key: ""
+};
+var vu = (unit2, ctx) => {
+  viewportUnits.used = true;
+  return viewport.units[unit2] ?? (unit2.endsWith("w") ? ctx.vw : ctx.vh);
+};
+var fontUnits = { used: false, of: null };
+function resolveLen(l, basis) {
+  if (typeof l === "number") return l;
+  if ("fn" in l) return l.fn(basis);
+  return l.px + l.pct * basis / 100;
+}
+function splitWS(v) {
+  const out = [];
+  let depth = 0, cur2 = "", q = "";
+  for (let i = 0; i < v.length; i++) {
+    const c = v[i];
+    if (q) {
+      cur2 += c;
+      if (c === "\\") {
+        cur2 += v[++i] ?? "";
+      } else if (c === q) q = "";
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      q = c;
+      cur2 += c;
+      continue;
+    }
+    if (c === "(") depth++;
+    if (c === ")") depth--;
+    if (depth === 0 && /\s/.test(c)) {
+      if (cur2) out.push(cur2);
+      cur2 = "";
+      continue;
+    }
+    cur2 += c;
+  }
+  if (cur2) out.push(cur2);
+  return out;
+}
+function splitComma(v) {
+  const out = [];
+  let depth = 0, cur2 = "", q = "";
+  for (let i = 0; i < v.length; i++) {
+    const c = v[i];
+    if (q) {
+      cur2 += c;
+      if (c === q) q = "";
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      q = c;
+      cur2 += c;
+      continue;
+    }
+    if (c === "(") depth++;
+    if (c === ")") depth--;
+    if (depth === 0 && c === ",") {
+      out.push(cur2.trim());
+      cur2 = "";
+      continue;
+    }
+    cur2 += c;
+  }
+  out.push(cur2.trim());
+  return out;
+}
+function splitSlash(v) {
+  const out = [];
+  let depth = 0, cur2 = "";
+  for (const c of v) {
+    if (c === "(") depth++;
+    if (c === ")") depth--;
+    if (depth === 0 && c === "/") {
+      out.push(cur2.trim());
+      cur2 = "";
+      continue;
+    }
+    cur2 += c;
+  }
+  out.push(cur2.trim());
+  return out;
+}
+function substituteVars(v, lookup, depth = 0) {
+  if (v.indexOf("var(") < 0) return v;
+  if (depth > 30) return null;
+  let out = "";
+  let i = 0;
+  while (i < v.length) {
+    const j = v.indexOf("var(", i);
+    if (j < 0) {
+      out += v.slice(i);
+      break;
+    }
+    out += v.slice(i, j);
+    let k = j + 4, d = 1;
+    while (k < v.length && d) {
+      if (v[k] === "(") d++;
+      else if (v[k] === ")") d--;
+      k++;
+    }
+    const inner = v.slice(j + 4, k - 1);
+    const comma = topComma(inner);
+    const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
+    const fallback = comma < 0 ? void 0 : inner.slice(comma + 1).trim();
+    let val = lookup(name);
+    if (val === void 0 || val === "initial" || val === "") {
+      if (fallback === void 0) {
+        if (val === "") {
+          i = k;
+          continue;
+        }
+        return null;
+      }
+      const fb = substituteVars(fallback, lookup, depth + 1);
+      if (fb == null) return null;
+      out += fb;
+    } else {
+      const sv = substituteVars(val, lookup, depth + 1);
+      if (sv == null) {
+        if (fallback === void 0) return null;
+        const fb = substituteVars(fallback, lookup, depth + 1);
+        if (fb == null) return null;
+        out += fb;
+      } else out += sv;
+    }
+    i = k;
+  }
+  return out;
+}
+function topComma(s) {
+  let d = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "(") d++;
+    else if (c === ")") d--;
+    else if (c === "," && d === 0) return i;
+  }
+  return -1;
+}
+function substituteEnv(v) {
+  if (v.indexOf("env(") < 0) return v;
+  return v.replace(/env\(\s*([\w-]+)\s*(?:,\s*([^()]*(?:\([^()]*\))?[^()]*))?\)/g, (_m, name, fb) => {
+    viewportUnits.used = true;
+    const px2 = viewport.env?.(name);
+    return px2 != null ? `${px2}px` : fb ? fb.trim() : "0px";
+  });
+}
+var UNIT_RE = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i;
+function unitToPx(n, unit2, ctx) {
+  switch (unit2) {
+    case "px":
+      return n;
+    case "":
+      return n === 0 ? 0 : null;
+    case "rem":
+      return n * ctx.rootFontSize;
+    case "em":
+      return n * ctx.fontSize;
+    case "vw":
+    case "svw":
+    case "lvw":
+    case "dvw":
+      return n * vu(unit2, ctx) / 100;
+    case "vh":
+    case "svh":
+    case "lvh":
+    case "dvh":
+      return n * vu(unit2, ctx) / 100;
+    case "vmin":
+      return n * Math.min(vu("vw", ctx), vu("vh", ctx)) / 100;
+    case "vmax":
+      return n * Math.max(vu("vw", ctx), vu("vh", ctx)) / 100;
+    case "pt":
+      return n * 4 / 3;
+    case "pc":
+      return n * 16;
+    case "in":
+      return n * 96;
+    case "cm":
+      return n * 96 / 2.54;
+    case "mm":
+      return n * 96 / 25.4;
+    case "q":
+      return n * 96 / 101.6;
+    case "ch":
+    case "ex":
+      fontUnits.used = true;
+      return n * (ctx.style && fontUnits.of ? fontUnits.of(ctx.style, unit2) : ctx.fontSize * 0.5);
+    case "lh":
+      return n * (ctx.lineHeight ?? ctx.fontSize * 1.5);
+    case "rlh":
+      return n * ctx.rootFontSize * 1.5;
+    case "cqw":
+    case "cqi":
+      return n * vu("svw", ctx) / 100;
+    case "cqh":
+    case "cqb":
+      return n * vu("svh", ctx) / 100;
+  }
+  return null;
+}
+function parseLen(v, ctx, allowUnitless = false) {
+  v = v.trim();
+  const m = UNIT_RE.exec(v);
+  if (m) {
+    const n = parseFloat(m[1]);
+    const u = m[2].toLowerCase();
+    if (u === "%") return { px: 0, pct: n };
+    if (u === "" && allowUnitless) return n;
+    return unitToPx(n, u, ctx);
+  }
+  if (/^(calc|min|max|clamp|-webkit-calc)\(/i.test(v)) {
+    const r = evalMath(v, ctx);
+    if (r == null) return null;
+    if (r.kind === "num") return allowUnitless || r.v === 0 ? r.v : null;
+    if (r.kind === "len") return r.pct === 0 ? r.px : { px: r.px, pct: r.pct };
+    return r.kind === "fn" && r.fn ? { fn: r.fn } : null;
+  }
+  return null;
+}
+function parseNumber(v, ctx) {
+  v = v.trim();
+  if (/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(v)) return parseFloat(v);
+  if (/^(calc|min|max|clamp)\(/i.test(v)) {
+    const r = evalMath(v, ctx ?? { fontSize: 16, rootFontSize: 16, vw: 0, vh: 0 });
+    if (r && r.kind === "num") return r.v;
+  }
+  return null;
+}
+function toFn(a) {
+  if (a.kind === "num") return () => a.v;
+  if (a.kind === "len") return (b) => a.px + a.pct * b / 100;
+  if (a.kind === "fn") return a.fn;
+  return () => a.v;
+}
+function evalMath(src, ctx) {
+  const toks = tokenizeMath(src);
+  if (!toks) return null;
+  let p = 0;
+  const peek = () => toks[p];
+  const expr = () => {
+    let a = term();
+    if (!a) return null;
+    while (peek() === "+" || peek() === "-") {
+      const op = toks[p++];
+      const b = term();
+      if (!b) return null;
+      a = addSub(a, b, op === "+" ? 1 : -1);
+      if (!a) return null;
+    }
+    return a;
+  };
+  const term = () => {
+    let a = factor();
+    if (!a) return null;
+    while (peek() === "*" || peek() === "/") {
+      const op = toks[p++];
+      const b = factor();
+      if (!b) return null;
+      a = mulDiv(a, b, op);
+      if (!a) return null;
+    }
+    return a;
+  };
+  const factor = () => {
+    const t = toks[p++];
+    if (t === void 0) return null;
+    if (t === "(") {
+      const v = expr();
+      if (toks[p++] !== ")") return null;
+      return v;
+    }
+    if (t === "-") {
+      const v = factor();
+      return v ? mulDiv(v, { kind: "num", v: -1 }, "*") : null;
+    }
+    if (t === "+") return factor();
+    const fm = /^([a-z-]+)\($/i.exec(t);
+    if (fm) {
+      const fn2 = fm[1].toLowerCase();
+      const args = [];
+      for (; ; ) {
+        const a = expr();
+        if (!a) return null;
+        args.push(a);
+        const n = toks[p++];
+        if (n === ",") continue;
+        if (n === ")") break;
+        return null;
+      }
+      return applyFn(fn2, args);
+    }
+    const m = UNIT_RE.exec(t);
+    if (m) {
+      const n = parseFloat(m[1]);
+      const u = m[2].toLowerCase();
+      if (u === "") return { kind: "num", v: n };
+      if (u === "%") return { kind: "len", px: 0, pct: n };
+      if (u === "deg") return { kind: "deg", v: n };
+      if (u === "rad") return { kind: "deg", v: n * 180 / Math.PI };
+      if (u === "turn") return { kind: "deg", v: n * 360 };
+      if (u === "ms") return { kind: "num", v: n / 1e3 };
+      if (u === "s") return { kind: "num", v: n };
+      const px2 = unitToPx(n, u, ctx);
+      if (px2 == null) return null;
+      return { kind: "len", px: px2, pct: 0 };
+    }
+    if (t === "infinity") return { kind: "num", v: Infinity };
+    if (t === "pi") return { kind: "num", v: Math.PI };
+    if (t === "e") return { kind: "num", v: Math.E };
+    return null;
+  };
+  const r = expr();
+  if (p !== toks.length) return null;
+  return r;
+}
+function addSub(a, b, s) {
+  if (a.kind === "num" && b.kind === "num") return { kind: "num", v: a.v + s * b.v };
+  if (a.kind === "deg" && b.kind === "deg") return { kind: "deg", v: a.v + s * b.v };
+  if (a.kind === "len" && b.kind === "len") return { kind: "len", px: a.px + s * b.px, pct: a.pct + s * b.pct };
+  if ((a.kind === "len" || a.kind === "fn") && (b.kind === "len" || b.kind === "fn")) {
+    const fa = toFn(a), fb = toFn(b);
+    if (!fa || !fb) return null;
+    return { kind: "fn", fn: (x) => fa(x) + s * fb(x) };
+  }
+  if (a.kind === "num" && a.v === 0) return s === 1 ? b : mulDiv(b, { kind: "num", v: -1 }, "*");
+  if (b.kind === "num" && b.v === 0) return a;
+  return null;
+}
+function mulDiv(a, b, op) {
+  if (b.kind === "num") {
+    const k = op === "*" ? b.v : 1 / b.v;
+    if (a.kind === "num") return { kind: "num", v: a.v * k };
+    if (a.kind === "deg") return { kind: "deg", v: a.v * k };
+    if (a.kind === "len") return { kind: "len", px: a.px * k, pct: a.pct * k };
+    const f = a.fn;
+    return { kind: "fn", fn: f ? (x) => f(x) * k : null };
+  }
+  if (op === "*" && a.kind === "num") return mulDiv(b, a, "*");
+  if (op === "/" && a.kind === "len" && b.kind === "len" && b.pct === 0 && a.pct === 0) return { kind: "num", v: a.px / b.px };
+  return null;
+}
+function applyFn(fn2, args) {
+  if (fn2 === "calc" || fn2 === "-webkit-calc") return args[0];
+  const allNum = args.every((a) => a.kind === "num");
+  const allPx = args.every((a) => a.kind === "len" && a.pct === 0);
+  const pick = (vals) => {
+    if (fn2 === "min") return Math.min(...vals);
+    if (fn2 === "max") return Math.max(...vals);
+    if (fn2 === "clamp") return Math.max(vals[0], Math.min(vals[1], vals[2]));
+    return NaN;
+  };
+  if (fn2 === "min" || fn2 === "max" || fn2 === "clamp") {
+    if (allNum) return { kind: "num", v: pick(args.map((a) => a.v)) };
+    if (allPx) return { kind: "len", px: pick(args.map((a) => a.px)), pct: 0 };
+    const fns = args.map(toFn);
+    if (fns.some((f) => !f)) return null;
+    return { kind: "fn", fn: (x) => pick(fns.map((f) => f(x))) };
+  }
+  if (allNum) {
+    const v = args.map((a) => a.v);
+    switch (fn2) {
+      case "round":
+        return { kind: "num", v: Math.round(v[0] / (v[1] ?? 1)) * (v[1] ?? 1) };
+      case "abs":
+        return { kind: "num", v: Math.abs(v[0]) };
+      case "sqrt":
+        return { kind: "num", v: Math.sqrt(v[0]) };
+      case "pow":
+        return { kind: "num", v: Math.pow(v[0], v[1]) };
+      case "sin":
+        return { kind: "num", v: Math.sin(v[0]) };
+      case "cos":
+        return { kind: "num", v: Math.cos(v[0]) };
+      case "mod":
+        return { kind: "num", v: v[0] % v[1] };
+      case "sign":
+        return { kind: "num", v: Math.sign(v[0]) };
+    }
+  }
+  if (fn2 === "round" && args[0].kind === "len" && (!args[1] || args[1].kind === "len")) {
+    const a = args[0];
+    const step = args[1] ? args[1].px : 1;
+    if (a.pct === 0) return { kind: "len", px: Math.round(a.px / step) * step, pct: 0 };
+  }
+  if (fn2 === "abs" && args[0].kind === "len") {
+    const a = args[0];
+    return { kind: "len", px: Math.abs(a.px), pct: Math.abs(a.pct) };
+  }
+  return null;
+}
+function tokenizeMath(s) {
+  const toks = [];
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (/\s/.test(c)) {
+      i++;
+      continue;
+    }
+    if (c === "(" || c === ")" || c === "," || c === "*" || c === "/") {
+      toks.push(c);
+      i++;
+      continue;
+    }
+    if (c === "+" || c === "-") {
+      const prev = toks[toks.length - 1];
+      const isUnary = prev === void 0 || prev === "(" || prev === "," || /[+\-*/]$/.test(prev) || prev.endsWith("(");
+      if (isUnary && /[\d.]/.test(s[i + 1] ?? "")) {
+        const m2 = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?[a-z%]*/i.exec(s.slice(i));
+        if (m2) {
+          toks.push(m2[0]);
+          i += m2[0].length;
+          continue;
+        }
+      }
+      toks.push(c);
+      i++;
+      continue;
+    }
+    const fm = /^[a-z-]+\(/i.exec(s.slice(i));
+    if (fm) {
+      toks.push(fm[0]);
+      i += fm[0].length;
+      continue;
+    }
+    const m = /^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?[a-z%]*/i.exec(s.slice(i));
+    if (m) {
+      toks.push(m[0]);
+      i += m[0].length;
+      continue;
+    }
+    const w = /^[a-z-]+/i.exec(s.slice(i));
+    if (w) {
+      toks.push(w[0].toLowerCase());
+      i += w[0].length;
+      continue;
+    }
+    return null;
+  }
+  return toks;
+}
+function parseAngle(v) {
+  const m = /^([+-]?(?:\d+\.?\d*|\.\d+))(deg|rad|turn|grad)?$/i.exec(v.trim());
+  if (m) {
+    const n = parseFloat(m[1]);
+    switch ((m[2] || "deg").toLowerCase()) {
+      case "deg":
+        return n;
+      case "rad":
+        return n * 180 / Math.PI;
+      case "turn":
+        return n * 360;
+      case "grad":
+        return n * 0.9;
+    }
+  }
+  if (/^calc\(/i.test(v)) {
+    const r = evalMath(v, { fontSize: 16, rootFontSize: 16, vw: 0, vh: 0 });
+    if (r && r.kind === "deg") return r.v;
+    if (r && r.kind === "num" && r.v === 0) return 0;
+  }
+  return null;
+}
+
+function parseSrcset(s) {
+  const out = [];
+  let i = 0;
+  while (i < s.length) {
+    while (i < s.length && /[\s,]/.test(s[i])) i++;
+    const from = i;
+    while (i < s.length && !/\s/.test(s[i])) i++;
+    let url = s.slice(from, i), d = "";
+    if (!url) break;
+    if (url.endsWith(",")) url = url.replace(/,+$/, "");
+    else {
+      const at = i;
+      let deep2 = 0;
+      while (i < s.length && (deep2 || s[i] !== ",")) {
+        if (s[i] === "(") deep2++;
+        else if (s[i] === ")") deep2--;
+        i++;
+      }
+      d = s.slice(at, i).trim();
+    }
+    let w = 0, x = 0, ok = true;
+    for (const t of d ? d.split(/\s+/) : []) {
+      const m = /^(\d*\.?\d+)([wxh])$/.exec(t);
+      if (!m) ok = false;
+      else if (m[2] === "w") w = +m[1];
+      else if (m[2] === "x") x = +m[1];
+    }
+    if (ok) out.push({ url, w, x: x || (w ? 0 : 1) });
+  }
+  return out;
+}
+var apple = typeof navigator !== "undefined" && navigator.vendor.startsWith("Apple");
+var canShow = (type) => /^image\/(png|jpeg|jpg|gif|webp|avif|svg\+xml|bmp|x-icon|apng)$/i.test(type) || apple && /^image\/(jxl|heic|jp2|tiff)$/i.test(type);
+function widthOf(sizes2) {
+  const ctx = { fontSize: 16, rootFontSize: 16, vw: innerWidth, vh: innerHeight };
+  for (const part of (sizes2 ?? "").match(/(?:[^,(]|\((?:[^()]|\([^()]*\))*\))+/g) ?? []) {
+    const m = /^(.*?)\s*((?:calc|min|max|clamp)\(.*\)|[^\s()]+)$/i.exec(part.trim());
+    if (!m || m[1] && !matchMedia(m[1]).matches) continue;
+    const l = parseLen(m[2], ctx, true);
+    if (l != null) return resolveLen(l, innerWidth);
+  }
+  return innerWidth;
+}
+function best(list, sizes2, dpr) {
+  if (!list.length) return null;
+  const wide = list.some((c) => c.w) ? Math.max(widthOf(sizes2), 1e-3) : 0;
+  const by = list.map((c) => ({ url: c.url, x: c.w ? c.w / wide : c.x })).sort((a, b) => a.x - b.x);
+  if (!apple) {
+    for (let i = by.length - 1; i >= 0; i--) if (by[i].url.startsWith("data:")) return by[i];
+  }
+  return by.find((c) => c.x >= dpr) ?? by[by.length - 1];
+}
+var hasSources = (el) => el.hasAttribute("srcset") || el.parentNode?.localName === "picture";
+function pickImage(el, dpr = devicePixelRatio) {
+  const p = el.parentNode;
+  if (p?.localName === "picture") for (const s of p.childNodes) {
+    if (s === el) break;
+    if (s.localName !== "source") continue;
+    const type = s.getAttribute("type"), media = s.getAttribute("media");
+    if (type && !canShow(type.trim()) || media && !matchMedia(media).matches) continue;
+    const b = best(parseSrcset(s.getAttribute("srcset") ?? ""), s.getAttribute("sizes"), dpr);
+    if (b) return b;
+  }
+  const list = parseSrcset(el.getAttribute("srcset") ?? ""), src = el.getAttribute("src");
+  if (src && !list.some((c) => c.w || c.x === 1)) list.push({ url: src, w: 0, x: 1 });
+  return best(list, el.getAttribute("sizes"), dpr);
+}
 
 import { registry, twinHook } from "./runtime.js";
 
@@ -18305,485 +18857,6 @@ function blur(d, w, h, sigma) {
     d[i + 2] = a[i + 2] * k;
     d[i + 3] = al;
   }
-}
-
-var rootEm = { px: 16 };
-var viewportUnits = { used: false };
-var viewport = {
-  /** The initial containing block: what `html { height: 100% }` is. */
-  w: 0,
-  h: 0,
-  /** What `position: fixed` boxes are placed in. */
-  fixedW: 0,
-  fixedH: 0,
-  /** 100 of each viewport unit. */
-  units: {},
-  env: null,
-  key: ""
-};
-var vu = (unit2, ctx) => {
-  viewportUnits.used = true;
-  return viewport.units[unit2] ?? (unit2.endsWith("w") ? ctx.vw : ctx.vh);
-};
-var fontUnits = { used: false, of: null };
-function resolveLen(l, basis) {
-  if (typeof l === "number") return l;
-  if ("fn" in l) return l.fn(basis);
-  return l.px + l.pct * basis / 100;
-}
-function splitWS(v) {
-  const out = [];
-  let depth = 0, cur2 = "", q = "";
-  for (let i = 0; i < v.length; i++) {
-    const c = v[i];
-    if (q) {
-      cur2 += c;
-      if (c === "\\") {
-        cur2 += v[++i] ?? "";
-      } else if (c === q) q = "";
-      continue;
-    }
-    if (c === '"' || c === "'") {
-      q = c;
-      cur2 += c;
-      continue;
-    }
-    if (c === "(") depth++;
-    if (c === ")") depth--;
-    if (depth === 0 && /\s/.test(c)) {
-      if (cur2) out.push(cur2);
-      cur2 = "";
-      continue;
-    }
-    cur2 += c;
-  }
-  if (cur2) out.push(cur2);
-  return out;
-}
-function splitComma(v) {
-  const out = [];
-  let depth = 0, cur2 = "", q = "";
-  for (let i = 0; i < v.length; i++) {
-    const c = v[i];
-    if (q) {
-      cur2 += c;
-      if (c === q) q = "";
-      continue;
-    }
-    if (c === '"' || c === "'") {
-      q = c;
-      cur2 += c;
-      continue;
-    }
-    if (c === "(") depth++;
-    if (c === ")") depth--;
-    if (depth === 0 && c === ",") {
-      out.push(cur2.trim());
-      cur2 = "";
-      continue;
-    }
-    cur2 += c;
-  }
-  out.push(cur2.trim());
-  return out;
-}
-function splitSlash(v) {
-  const out = [];
-  let depth = 0, cur2 = "";
-  for (const c of v) {
-    if (c === "(") depth++;
-    if (c === ")") depth--;
-    if (depth === 0 && c === "/") {
-      out.push(cur2.trim());
-      cur2 = "";
-      continue;
-    }
-    cur2 += c;
-  }
-  out.push(cur2.trim());
-  return out;
-}
-function substituteVars(v, lookup, depth = 0) {
-  if (v.indexOf("var(") < 0) return v;
-  if (depth > 30) return null;
-  let out = "";
-  let i = 0;
-  while (i < v.length) {
-    const j = v.indexOf("var(", i);
-    if (j < 0) {
-      out += v.slice(i);
-      break;
-    }
-    out += v.slice(i, j);
-    let k = j + 4, d = 1;
-    while (k < v.length && d) {
-      if (v[k] === "(") d++;
-      else if (v[k] === ")") d--;
-      k++;
-    }
-    const inner = v.slice(j + 4, k - 1);
-    const comma = topComma(inner);
-    const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
-    const fallback = comma < 0 ? void 0 : inner.slice(comma + 1).trim();
-    let val = lookup(name);
-    if (val === void 0 || val === "initial" || val === "") {
-      if (fallback === void 0) {
-        if (val === "") {
-          i = k;
-          continue;
-        }
-        return null;
-      }
-      const fb = substituteVars(fallback, lookup, depth + 1);
-      if (fb == null) return null;
-      out += fb;
-    } else {
-      const sv = substituteVars(val, lookup, depth + 1);
-      if (sv == null) {
-        if (fallback === void 0) return null;
-        const fb = substituteVars(fallback, lookup, depth + 1);
-        if (fb == null) return null;
-        out += fb;
-      } else out += sv;
-    }
-    i = k;
-  }
-  return out;
-}
-function topComma(s) {
-  let d = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (c === "(") d++;
-    else if (c === ")") d--;
-    else if (c === "," && d === 0) return i;
-  }
-  return -1;
-}
-function substituteEnv(v) {
-  if (v.indexOf("env(") < 0) return v;
-  return v.replace(/env\(\s*([\w-]+)\s*(?:,\s*([^()]*(?:\([^()]*\))?[^()]*))?\)/g, (_m, name, fb) => {
-    viewportUnits.used = true;
-    const px2 = viewport.env?.(name);
-    return px2 != null ? `${px2}px` : fb ? fb.trim() : "0px";
-  });
-}
-var UNIT_RE = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i;
-function unitToPx(n, unit2, ctx) {
-  switch (unit2) {
-    case "px":
-      return n;
-    case "":
-      return n === 0 ? 0 : null;
-    case "rem":
-      return n * ctx.rootFontSize;
-    case "em":
-      return n * ctx.fontSize;
-    case "vw":
-    case "svw":
-    case "lvw":
-    case "dvw":
-      return n * vu(unit2, ctx) / 100;
-    case "vh":
-    case "svh":
-    case "lvh":
-    case "dvh":
-      return n * vu(unit2, ctx) / 100;
-    case "vmin":
-      return n * Math.min(vu("vw", ctx), vu("vh", ctx)) / 100;
-    case "vmax":
-      return n * Math.max(vu("vw", ctx), vu("vh", ctx)) / 100;
-    case "pt":
-      return n * 4 / 3;
-    case "pc":
-      return n * 16;
-    case "in":
-      return n * 96;
-    case "cm":
-      return n * 96 / 2.54;
-    case "mm":
-      return n * 96 / 25.4;
-    case "q":
-      return n * 96 / 101.6;
-    case "ch":
-    case "ex":
-      fontUnits.used = true;
-      return n * (ctx.style && fontUnits.of ? fontUnits.of(ctx.style, unit2) : ctx.fontSize * 0.5);
-    case "lh":
-      return n * (ctx.lineHeight ?? ctx.fontSize * 1.5);
-    case "rlh":
-      return n * ctx.rootFontSize * 1.5;
-    case "cqw":
-    case "cqi":
-      return n * vu("svw", ctx) / 100;
-    case "cqh":
-    case "cqb":
-      return n * vu("svh", ctx) / 100;
-  }
-  return null;
-}
-function parseLen(v, ctx, allowUnitless = false) {
-  v = v.trim();
-  const m = UNIT_RE.exec(v);
-  if (m) {
-    const n = parseFloat(m[1]);
-    const u = m[2].toLowerCase();
-    if (u === "%") return { px: 0, pct: n };
-    if (u === "" && allowUnitless) return n;
-    return unitToPx(n, u, ctx);
-  }
-  if (/^(calc|min|max|clamp|-webkit-calc)\(/i.test(v)) {
-    const r = evalMath(v, ctx);
-    if (r == null) return null;
-    if (r.kind === "num") return allowUnitless || r.v === 0 ? r.v : null;
-    if (r.kind === "len") return r.pct === 0 ? r.px : { px: r.px, pct: r.pct };
-    return r.kind === "fn" && r.fn ? { fn: r.fn } : null;
-  }
-  return null;
-}
-function parseNumber(v, ctx) {
-  v = v.trim();
-  if (/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(v)) return parseFloat(v);
-  if (/^(calc|min|max|clamp)\(/i.test(v)) {
-    const r = evalMath(v, ctx ?? { fontSize: 16, rootFontSize: 16, vw: 0, vh: 0 });
-    if (r && r.kind === "num") return r.v;
-  }
-  return null;
-}
-function toFn(a) {
-  if (a.kind === "num") return () => a.v;
-  if (a.kind === "len") return (b) => a.px + a.pct * b / 100;
-  if (a.kind === "fn") return a.fn;
-  return () => a.v;
-}
-function evalMath(src, ctx) {
-  const toks = tokenizeMath(src);
-  if (!toks) return null;
-  let p = 0;
-  const peek = () => toks[p];
-  const expr = () => {
-    let a = term();
-    if (!a) return null;
-    while (peek() === "+" || peek() === "-") {
-      const op = toks[p++];
-      const b = term();
-      if (!b) return null;
-      a = addSub(a, b, op === "+" ? 1 : -1);
-      if (!a) return null;
-    }
-    return a;
-  };
-  const term = () => {
-    let a = factor();
-    if (!a) return null;
-    while (peek() === "*" || peek() === "/") {
-      const op = toks[p++];
-      const b = factor();
-      if (!b) return null;
-      a = mulDiv(a, b, op);
-      if (!a) return null;
-    }
-    return a;
-  };
-  const factor = () => {
-    const t = toks[p++];
-    if (t === void 0) return null;
-    if (t === "(") {
-      const v = expr();
-      if (toks[p++] !== ")") return null;
-      return v;
-    }
-    if (t === "-") {
-      const v = factor();
-      return v ? mulDiv(v, { kind: "num", v: -1 }, "*") : null;
-    }
-    if (t === "+") return factor();
-    const fm = /^([a-z-]+)\($/i.exec(t);
-    if (fm) {
-      const fn2 = fm[1].toLowerCase();
-      const args = [];
-      for (; ; ) {
-        const a = expr();
-        if (!a) return null;
-        args.push(a);
-        const n = toks[p++];
-        if (n === ",") continue;
-        if (n === ")") break;
-        return null;
-      }
-      return applyFn(fn2, args);
-    }
-    const m = UNIT_RE.exec(t);
-    if (m) {
-      const n = parseFloat(m[1]);
-      const u = m[2].toLowerCase();
-      if (u === "") return { kind: "num", v: n };
-      if (u === "%") return { kind: "len", px: 0, pct: n };
-      if (u === "deg") return { kind: "deg", v: n };
-      if (u === "rad") return { kind: "deg", v: n * 180 / Math.PI };
-      if (u === "turn") return { kind: "deg", v: n * 360 };
-      if (u === "ms") return { kind: "num", v: n / 1e3 };
-      if (u === "s") return { kind: "num", v: n };
-      const px2 = unitToPx(n, u, ctx);
-      if (px2 == null) return null;
-      return { kind: "len", px: px2, pct: 0 };
-    }
-    if (t === "infinity") return { kind: "num", v: Infinity };
-    if (t === "pi") return { kind: "num", v: Math.PI };
-    if (t === "e") return { kind: "num", v: Math.E };
-    return null;
-  };
-  const r = expr();
-  if (p !== toks.length) return null;
-  return r;
-}
-function addSub(a, b, s) {
-  if (a.kind === "num" && b.kind === "num") return { kind: "num", v: a.v + s * b.v };
-  if (a.kind === "deg" && b.kind === "deg") return { kind: "deg", v: a.v + s * b.v };
-  if (a.kind === "len" && b.kind === "len") return { kind: "len", px: a.px + s * b.px, pct: a.pct + s * b.pct };
-  if ((a.kind === "len" || a.kind === "fn") && (b.kind === "len" || b.kind === "fn")) {
-    const fa = toFn(a), fb = toFn(b);
-    if (!fa || !fb) return null;
-    return { kind: "fn", fn: (x) => fa(x) + s * fb(x) };
-  }
-  if (a.kind === "num" && a.v === 0) return s === 1 ? b : mulDiv(b, { kind: "num", v: -1 }, "*");
-  if (b.kind === "num" && b.v === 0) return a;
-  return null;
-}
-function mulDiv(a, b, op) {
-  if (b.kind === "num") {
-    const k = op === "*" ? b.v : 1 / b.v;
-    if (a.kind === "num") return { kind: "num", v: a.v * k };
-    if (a.kind === "deg") return { kind: "deg", v: a.v * k };
-    if (a.kind === "len") return { kind: "len", px: a.px * k, pct: a.pct * k };
-    const f = a.fn;
-    return { kind: "fn", fn: f ? (x) => f(x) * k : null };
-  }
-  if (op === "*" && a.kind === "num") return mulDiv(b, a, "*");
-  if (op === "/" && a.kind === "len" && b.kind === "len" && b.pct === 0 && a.pct === 0) return { kind: "num", v: a.px / b.px };
-  return null;
-}
-function applyFn(fn2, args) {
-  if (fn2 === "calc" || fn2 === "-webkit-calc") return args[0];
-  const allNum = args.every((a) => a.kind === "num");
-  const allPx = args.every((a) => a.kind === "len" && a.pct === 0);
-  const pick = (vals) => {
-    if (fn2 === "min") return Math.min(...vals);
-    if (fn2 === "max") return Math.max(...vals);
-    if (fn2 === "clamp") return Math.max(vals[0], Math.min(vals[1], vals[2]));
-    return NaN;
-  };
-  if (fn2 === "min" || fn2 === "max" || fn2 === "clamp") {
-    if (allNum) return { kind: "num", v: pick(args.map((a) => a.v)) };
-    if (allPx) return { kind: "len", px: pick(args.map((a) => a.px)), pct: 0 };
-    const fns = args.map(toFn);
-    if (fns.some((f) => !f)) return null;
-    return { kind: "fn", fn: (x) => pick(fns.map((f) => f(x))) };
-  }
-  if (allNum) {
-    const v = args.map((a) => a.v);
-    switch (fn2) {
-      case "round":
-        return { kind: "num", v: Math.round(v[0] / (v[1] ?? 1)) * (v[1] ?? 1) };
-      case "abs":
-        return { kind: "num", v: Math.abs(v[0]) };
-      case "sqrt":
-        return { kind: "num", v: Math.sqrt(v[0]) };
-      case "pow":
-        return { kind: "num", v: Math.pow(v[0], v[1]) };
-      case "sin":
-        return { kind: "num", v: Math.sin(v[0]) };
-      case "cos":
-        return { kind: "num", v: Math.cos(v[0]) };
-      case "mod":
-        return { kind: "num", v: v[0] % v[1] };
-      case "sign":
-        return { kind: "num", v: Math.sign(v[0]) };
-    }
-  }
-  if (fn2 === "round" && args[0].kind === "len" && (!args[1] || args[1].kind === "len")) {
-    const a = args[0];
-    const step = args[1] ? args[1].px : 1;
-    if (a.pct === 0) return { kind: "len", px: Math.round(a.px / step) * step, pct: 0 };
-  }
-  if (fn2 === "abs" && args[0].kind === "len") {
-    const a = args[0];
-    return { kind: "len", px: Math.abs(a.px), pct: Math.abs(a.pct) };
-  }
-  return null;
-}
-function tokenizeMath(s) {
-  const toks = [];
-  let i = 0;
-  while (i < s.length) {
-    const c = s[i];
-    if (/\s/.test(c)) {
-      i++;
-      continue;
-    }
-    if (c === "(" || c === ")" || c === "," || c === "*" || c === "/") {
-      toks.push(c);
-      i++;
-      continue;
-    }
-    if (c === "+" || c === "-") {
-      const prev = toks[toks.length - 1];
-      const isUnary = prev === void 0 || prev === "(" || prev === "," || /[+\-*/]$/.test(prev) || prev.endsWith("(");
-      if (isUnary && /[\d.]/.test(s[i + 1] ?? "")) {
-        const m2 = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?[a-z%]*/i.exec(s.slice(i));
-        if (m2) {
-          toks.push(m2[0]);
-          i += m2[0].length;
-          continue;
-        }
-      }
-      toks.push(c);
-      i++;
-      continue;
-    }
-    const fm = /^[a-z-]+\(/i.exec(s.slice(i));
-    if (fm) {
-      toks.push(fm[0]);
-      i += fm[0].length;
-      continue;
-    }
-    const m = /^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?[a-z%]*/i.exec(s.slice(i));
-    if (m) {
-      toks.push(m[0]);
-      i += m[0].length;
-      continue;
-    }
-    const w = /^[a-z-]+/i.exec(s.slice(i));
-    if (w) {
-      toks.push(w[0].toLowerCase());
-      i += w[0].length;
-      continue;
-    }
-    return null;
-  }
-  return toks;
-}
-function parseAngle(v) {
-  const m = /^([+-]?(?:\d+\.?\d*|\.\d+))(deg|rad|turn|grad)?$/i.exec(v.trim());
-  if (m) {
-    const n = parseFloat(m[1]);
-    switch ((m[2] || "deg").toLowerCase()) {
-      case "deg":
-        return n;
-      case "rad":
-        return n * 180 / Math.PI;
-      case "turn":
-        return n * 360;
-      case "grad":
-        return n * 0.9;
-    }
-  }
-  if (/^calc\(/i.test(v)) {
-    const r = evalMath(v, { fontSize: 16, rootFontSize: 16, vw: 0, vh: 0 });
-    if (r && r.kind === "deg") return r.v;
-    if (r && r.kind === "num" && r.v === 0) return 0;
-  }
-  return null;
 }
 
 function evalCondition(cond, size, type, el) {
@@ -19738,7 +19811,7 @@ function collectInlineSheets(texts, startOrder, base) {
 }
 
 var own = (k) => Object.getOwnPropertyDescriptor(Element.prototype, k).get;
-var widthOf = own("clientWidth");
+var widthOf2 = own("clientWidth");
 var heightOf = own("clientHeight");
 var UNITS = ["vw", "svw", "lvw", "dvw", "vh", "svh", "lvh", "dvh"];
 var UNKNOWN = -99999;
@@ -19775,7 +19848,7 @@ function measureViewport(changed) {
 }
 function read() {
   const r = box.getBoundingClientRect(), de = document.documentElement, v = viewport;
-  v.w = widthOf.call(de) || innerWidth;
+  v.w = widthOf2.call(de) || innerWidth;
   v.h = heightOf.call(de) || innerHeight;
   v.fixedW = r.width || v.w;
   v.fixedH = r.height || v.h;
@@ -27637,16 +27710,16 @@ function resolveCollapsed(t, rows, cells, nCols) {
     ]);
     return e[k];
   };
-  let best = NONE, hidden = false;
+  let best2 = NONE, hidden = false;
   const start2 = () => {
-    best = NONE;
+    best2 = NONE;
     hidden = false;
   };
   const offer2 = (e) => {
     if (e.style === "hidden") hidden = true;
-    else if (e.w > best.w || e.w === best.w && e.w > 0 && RANK.indexOf(e.style) > RANK.indexOf(best.style)) best = e;
+    else if (e.w > best2.w || e.w === best2.w && e.w > 0 && RANK.indexOf(e.style) > RANK.indexOf(best2.style)) best2 = e;
   };
-  const won = () => hidden ? NONE : best;
+  const won = () => hidden ? NONE : best2;
   const at = rows.map(() => []);
   for (const c of cells) for (let r = c.row; r < c.row + c.rowSpan; r++) for (let k = c.col; k < c.col + c.colSpan; k++) at[r][k] = c;
   const groups = rows.map((r) => r.parent !== t ? r.parent : null), groupOf = (r) => groups[r] ?? null;
@@ -31683,11 +31756,13 @@ function paintText2(f, owner) {
   if (s.textShadow !== "none") {
     for (const sh of parseShadows(s.textShadow, s.fontSize).reverse()) {
       ctx.save();
+      const t = ctx.getTransform(), far = 1e4;
       ctx.shadowColor = sh.color;
-      ctx.shadowBlur = sh.blur * env.dpr;
-      ctx.shadowOffsetX = sh.x * env.dpr;
-      ctx.shadowOffsetY = sh.y * env.dpr;
-      ctx.fillText(text, x, y);
+      ctx.shadowBlur = sh.blur * Math.hypot(t.a, t.b);
+      ctx.shadowOffsetX = t.a * (sh.x + far) + t.c * sh.y;
+      ctx.shadowOffsetY = t.b * (sh.x + far) + t.d * sh.y;
+      ctx.fillStyle = "#000";
+      ctx.fillText(text, x - far, y);
       ctx.restore();
     }
   }
@@ -31969,8 +32044,8 @@ function paintReplaced(b, x, y, w, h, r) {
         progress(ctx, cx, cy, cw, ch, v == null ? null : k, faceOf(b));
         return;
       }
-      const low = num4("low") ?? min, high = num4("high") ?? max, best = num4("optimum") ?? (min + max) / 2, at = v ?? 0;
-      const zone = (n) => n < low ? 0 : n > high ? 2 : 1, far = Math.abs(zone(at) - zone(best));
+      const low = num4("low") ?? min, high = num4("high") ?? max, best2 = num4("optimum") ?? (min + max) / 2, at = v ?? 0;
+      const zone = (n) => n < low ? 0 : n > high ? 2 : 1, far = Math.abs(zone(at) - zone(best2));
       progress(ctx, cx, cy, cw, ch, k, faceOf(b), far === 0 ? "#107c10" : far === 1 ? "#ffb900" : "#d83b01");
       return;
     }
@@ -33438,7 +33513,7 @@ var Compositor = class {
     this.recycle();
     const [a, b] = this.keepRange();
     const mid = this.host.sy + h.vh / 2, now = performance.now();
-    let best = null, bd = Infinity, wait = Infinity;
+    let best2 = null, bd = Infinity, wait = Infinity;
     for (let i = a; i <= b; i++) {
       const t = this.tile(i);
       if (!t.dirty.length) continue;
@@ -33450,16 +33525,16 @@ var Compositor = class {
       const dist = Math.abs((i + 0.5) * TILE - mid);
       if (dist < bd) {
         bd = dist;
-        best = t;
+        best2 = t;
       }
     }
-    if (best) {
-      const [y0, y1] = best.dirty[0];
+    if (best2) {
+      const [y0, y1] = best2.dirty[0];
       const e = Math.min(y1, y0 + TILE);
-      this.paintTile(best, y0, e);
-      best.dirty = subtract(best.dirty, y0, e);
-      best.s.present();
-      best.idleAt = now;
+      this.paintTile(best2, y0, e);
+      best2.dirty = subtract(best2.dirty, y0, e);
+      best2.s.present();
+      best2.idleAt = now;
       this.stats.idlePaints++;
       h.envChanged();
       this.rc?.flush();
@@ -33694,6 +33769,7 @@ function holdsStyleEl(node) {
   for (const c of node.childNodes) if (c.nodeType === ELEMENT_NODE && holdsStyleEl(c)) return true;
   return false;
 }
+var CROWD = 80;
 var Engine = class _Engine {
   canvas;
   ctx;
@@ -33950,6 +34026,8 @@ var Engine = class _Engine {
     this.measureViewport();
     this.needStyle = true;
     this.invalidateLayout();
+    for (const el of this.sourced) if (el.isConnected) this.loadImage(el);
+    else this.sourced.delete(el);
   }
   winW = innerWidth;
   winH = innerHeight;
@@ -34362,9 +34440,8 @@ var Engine = class _Engine {
   /** A subtree joined the document: all of it is styled, its images load and its <style> elements count. */
   joined(el) {
     el.styleDirty = true;
-    if (el.localName === "img") {
-      if (el.getAttribute("src")) this.loadImage(el);
-    } else if (el.localName === "style" && !el.isSvg) this.styleTextsDirty = true;
+    if (el.localName === "img") this.loadImage(el);
+    else if (el.localName === "style" && !el.isSvg) this.styleTextsDirty = true;
     else if (ISLANDS.has(el.localName)) this.islands.add(el);
     const kids = el.childNodes;
     for (let i = 0; i < kids.length; i++) if (kids[i].nodeType === ELEMENT_NODE) {
@@ -34373,8 +34450,15 @@ var Engine = class _Engine {
     }
   }
   // ---------------- images ----------------
+  /** Pictures that depend on the size of the window. */
+  sourced = /* @__PURE__ */ new Set();
   loadImage(el) {
-    const src = el.getAttribute("src");
+    let src = el.getAttribute("src"), x = 1;
+    if (hasSources(el)) {
+      const best2 = pickImage(el);
+      if (best2) ({ url: src, x } = best2);
+      this.sourced.add(el);
+    }
     if (!src) {
       el._img = void 0;
       return;
@@ -34385,14 +34469,14 @@ var Engine = class _Engine {
     } catch {
       url = src;
     }
-    if (el._img && el._img.src === url) return;
+    if (el._img && el._img.src === url && el._img.x === x) return;
     let rec = this.images.get(url);
     const apply2 = () => {
-      el._img = { src: url, bitmap: rec.bitmap, w: rec.w, h: rec.h, failed: rec.failed };
+      el._img = { src: url, x, bitmap: rec.bitmap, w: rec.w / x, h: rec.h / x, failed: rec.failed };
       this.invalidateLayout(el);
       queueMicrotask(() => this.dispatchSimple(el, rec.failed ? "error" : "load", false));
     };
-    el._img = { src: url, bitmap: null, w: 0, h: 0, failed: false };
+    el._img = { src: url, x, bitmap: null, w: 0, h: 0, failed: false };
     if (rec) {
       if (rec.bitmap || rec.failed) apply2();
       else rec.waiters.push(el);
@@ -34402,7 +34486,8 @@ var Engine = class _Engine {
     this.images.set(url, rec);
     const done = () => {
       for (const w of rec.waiters) if (w._img?.src === url) {
-        w._img = { src: url, bitmap: rec.bitmap, w: rec.w, h: rec.h, failed: rec.failed };
+        const x2 = w._img.x;
+        w._img = { src: url, x: x2, bitmap: rec.bitmap, w: rec.w / x2, h: rec.h / x2, failed: rec.failed };
         queueMicrotask(() => this.dispatchSimple(w, rec.failed ? "error" : "load", false));
         this.markLayout(w);
       }
@@ -34860,7 +34945,7 @@ var Engine = class _Engine {
   }
   /** The next container to go on with: the innermost ones first, as they come before what follows them. */
   nextDeferred(only) {
-    let best = null;
+    let best2 = null;
     for (const d of this.deferred) {
       if (!d.isConnected) {
         this.deferred.delete(d);
@@ -34868,9 +34953,9 @@ var Engine = class _Engine {
         continue;
       }
       if (only && !only(d)) continue;
-      if (!best || best.contains(d) || !d.contains(best) && best.compareDocumentPosition(d) === 2) best = d;
+      if (!best2 || best2.contains(d) || !d.contains(best2) && best2.compareDocumentPosition(d) === 2) best2 = d;
     }
-    return best;
+    return best2;
   }
   /** Go on until the screen is full. */
   fill() {
@@ -35449,9 +35534,14 @@ var Engine = class _Engine {
     };
     if (fresh.length > 1) fresh = fresh.map((e) => [depth(e), e]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
     this.prepGeom();
+    const crowd = fresh.length > CROWD || this.comp.layers.size > CROWD;
     for (const el of fresh) {
       const st = this.anim.states.get(el);
       st.judged = true;
+      if (crowd) {
+        st.why = "crowd";
+        continue;
+      }
       const b = el.box;
       if (!b || el.isSvg || el.computed !== st.cs) {
         if (el.computed !== st.cs) st.judged = false;

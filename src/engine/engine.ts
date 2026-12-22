@@ -1,6 +1,7 @@
 // The canvas engine: virtual document → styles → boxes → layout → paint, plus the Host geometry API.
 
 import { topLayer, CElement, CNode, CText, cdoc, setHost, ELEMENT_NODE, TEXT_NODE, type Host, imageHooks, selectorHooks, canvasHooks, svgHooks, isNaturallyFocusable, mirrorHooks } from './dom';
+import { hasSources, pickImage } from './picture';
 import { Islands, ISLANDS } from './islands';
 import { installFilter } from './raster/filter';
 import { containerSize } from './css/containers';
@@ -137,6 +138,8 @@ interface Spans { y: Float64Array; via: Int32Array; of: Box[] }
 /** Everything below has to be matched again (a selector made it depend on this element). */
 type Deep = CElement & { _deepDirty?: boolean };
 
+/** The most elements that may move in layers of their own at once. */
+const CROWD = 80;
 export class Engine implements Host {
   canvas: HTMLCanvasElement;
   ctx!: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -291,7 +294,10 @@ export class Engine implements Host {
 
   cursor = 'auto';
 
-  private resized() { this.measureViewport(); this.needStyle = true; this.invalidateLayout(); }
+  private resized() {
+    this.measureViewport(); this.needStyle = true; this.invalidateLayout();
+    for (const el of this.sourced) if (el.isConnected) this.loadImage(el); else this.sourced.delete(el);
+  }
   private winW = innerWidth; private winH = innerHeight;
   measureViewport() {
     this.winW = innerWidth; this.winH = innerHeight;
@@ -587,7 +593,7 @@ export class Engine implements Host {
   /** A subtree joined the document: all of it is styled, its images load and its <style> elements count. */
   private joined(el: CElement) {
     el.styleDirty = true;
-    if (el.localName === 'img') { if (el.getAttribute('src')) this.loadImage(el); }
+    if (el.localName === 'img') this.loadImage(el);
     else if (el.localName === 'style' && !el.isSvg) this.styleTextsDirty = true;
     else if (ISLANDS.has(el.localName)) this.islands.add(el);
     const kids = el.childNodes;
@@ -595,23 +601,26 @@ export class Engine implements Host {
   }
 
   // ---------------- images ----------------
+  /** Pictures that depend on the size of the window. */
+  private sourced = new Set<CElement>();
   loadImage(el: CElement) {
-    const src = el.getAttribute('src');
+    let src = el.getAttribute('src'), x = 1;
+    if (hasSources(el)) { const best = pickImage(el); if (best) ({ url: src, x } = best); this.sourced.add(el); }
     if (!src) { el._img = undefined; return; }
     let url: string;
     try { url = new URL(src, location.href).href; } catch { url = src; }
-    if (el._img && el._img.src === url) return;
+    if (el._img && el._img.src === url && el._img.x === x) return;
     let rec = this.images.get(url);
     const apply = () => {
-      el._img = { src: url, bitmap: rec!.bitmap, w: rec!.w, h: rec!.h, failed: rec!.failed };
+      el._img = { src: url, x, bitmap: rec!.bitmap, w: rec!.w / x, h: rec!.h / x, failed: rec!.failed };
       this.invalidateLayout(el);
       queueMicrotask(() => this.dispatchSimple(el, rec!.failed ? 'error' : 'load', false));
     };
-    el._img = { src: url, bitmap: null, w: 0, h: 0, failed: false };
+    el._img = { src: url, x, bitmap: null, w: 0, h: 0, failed: false };
     if (rec) { if (rec.bitmap || rec.failed) apply(); else rec.waiters.push(el); return; }
     rec = { bitmap: null, w: 0, h: 0, failed: false, waiters: [el] };
     this.images.set(url, rec);
-    const done = () => { for (const w of rec!.waiters) if (w._img?.src === url) { w._img = { src: url, bitmap: rec!.bitmap, w: rec!.w, h: rec!.h, failed: rec!.failed }; queueMicrotask(() => this.dispatchSimple(w, rec!.failed ? 'error' : 'load', false)); this.markLayout(w); } rec!.waiters = []; this.requestLayout(); };
+    const done = () => { for (const w of rec!.waiters) if (w._img?.src === url) { const x = w._img.x; w._img = { src: url, x, bitmap: rec!.bitmap, w: rec!.w / x, h: rec!.h / x, failed: rec!.failed }; queueMicrotask(() => this.dispatchSimple(w, rec!.failed ? 'error' : 'load', false)); this.markLayout(w); } rec!.waiters = []; this.requestLayout(); };
     this.fetchImage(url, el.getAttribute('crossorigin'), img => {
       if (img) { rec!.bitmap = img; rec!.w = img.naturalWidth; rec!.h = img.naturalHeight; } else rec!.failed = true;
       done();
@@ -1415,9 +1424,12 @@ export class Engine implements Host {
     const depth = (e: CElement) => { let d = 0; for (let p = e.parentNode; p; p = p.parentNode) d++; return d; };
     if (fresh.length > 1) fresh = fresh.map(e => [depth(e), e] as const).sort((a, b) => a[0] - b[0]).map(x => x[1]);
     this.prepGeom();
+    // (browsers put a few canvases together quickly, not hundreds: a crowd is painted)
+    const crowd = fresh.length > CROWD || this.comp.layers.size > CROWD;
     for (const el of fresh) {
       const st = this.anim.states.get(el)!;
       st.judged = true;
+      if (crowd) { st.why = 'crowd'; continue; }
       const b = el.box;
       if (!b || el.isSvg || el.computed !== st.cs) { if (el.computed !== st.cs) st.judged = false; continue; }
       const c = this.anim.compositable(el);
