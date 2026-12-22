@@ -44,6 +44,7 @@ export class RasterClient implements ImageSink {
         if (v) v.transferFromImageBitmap(bm); else bm.close();
       }
       this.acked = Math.max(this.acked, e.data.n);
+      while (this.copies.length && this.copies[0][0] <= this.acked) this.copies.shift()![1].close();
       this.watch(true);
       if (e.data.failed) this.fail();
       this.drawnAt = e.data.at - performance.timeOrigin;
@@ -175,6 +176,7 @@ export class RasterClient implements ImageSink {
     else this.onUnlike?.();
   }
 
+  private copies: [number, ImageBitmap][] = [];
   /** An image drawn in this frame: sent once (images), or as it is now (canvases). */
   ref(src: CanvasImageSource): number {
     const live = (typeof HTMLCanvasElement !== 'undefined' && src instanceof HTMLCanvasElement) || src instanceof OffscreenCanvas ||
@@ -194,7 +196,11 @@ export class RasterClient implements ImageSink {
     }
     if (!bmp) return 0;
     (this.msg.imgs ??= []).push([id, bmp, live]);
-    if (!(src instanceof ImageBitmap)) this.transfer.push(bmp);
+    if (src instanceof ImageBitmap) { /* the app's own: copied */ }
+    else if ('userAgentData' in navigator) this.transfer.push(bmp);
+    // (Safari sometimes delivers the pixels of one bitmap in place of another made just before it when both are
+    // transferred: they are copied, and let go once they have arrived)
+    else this.copies.push([this.posted + 1, bmp]);
     if (!live) { this.ids.set(src, id); this.registry?.register(src, id); }
     return id;
   }

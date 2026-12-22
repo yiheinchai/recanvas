@@ -2,7 +2,7 @@
 import type { Browser, Page } from '@playwright/test';
 import pixelmatch from 'pixelmatch';
 import { PNG } from 'pngjs';
-import { test, expect, FEATURES } from './fixtures';
+import { test, expect, EXAMPLES, FEATURES } from './fixtures';
 
 /** Have every answer of the worker arrive `ms` later. */
 const late = (page: Page, ms: number) => page.addInitScript(ms => {
@@ -101,4 +101,19 @@ test('a worker that is gone: the page draws', async ({ browser }) => {
   await page.waitForTimeout(300);
   expect(text(await shot(page), 100, 700)).toBeGreaterThan(500);
   await page.close();
+});
+test('pictures of one size do not change places', async ({ browser }) => {
+  // (Safari mixed them up now and then, when several were sent to the worker at once)
+  const shots = await Promise.all(Array.from({ length: 12 }, async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 780 } });
+    await page.goto(`${EXAMPLES}/router/?renderer=canvas`);
+    await expect.poll(() => page.evaluate(() => { const l = [...((window as { __recanvas?: { doc: Document } }).__recanvas?.doc.querySelectorAll('img') ?? [])]; return l.length > 2 && l.every(i => i.complete && i.naturalWidth > 0); }), { timeout: 15_000 }).toBe(true);
+    await page.waitForTimeout(1000);
+    const png = PNG.sync.read(await page.screenshot());
+    await page.close();
+    const at = 4 * (240 * png.width + 60);
+    return [...png.data.subarray(at, at + 3)];
+  }));
+  // (the sky of the first one is light)
+  for (const [r, g, b] of shots) expect(r + g + b).toBeGreaterThan(450);
 });

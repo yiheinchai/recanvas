@@ -44,6 +44,8 @@ export interface PaintEnv {
   layerDepth?: number;
   /** Where the innermost of them starts on the surface, in device pixels. */
   layerX?: number;
+  /** Inside a blurred layer: the clips around it wait until it has been blurred, and what lies this far outside them counts. */
+  unclipped?: { ops: Set<Op>; reach: number };
   layerY?: number;
   /** The rows of the page (CSS px) that backdrops were read from. */
   readY0?: number;
@@ -74,7 +76,8 @@ function culled(b: Box): boolean {
   if (!c || !r || !c.gen || !recorded(b) || r.vp || env.cullOff || b.noCull === c.stamp) return false;
   if (forPoint) return c.y0 < r.p0 || c.y0 >= r.p1;
   const dx = env.cullDx ?? 0, dy = env.cullDy ?? 0;
-  return r.s1 + dy >= c.y1 || r.s3 + dy <= c.y0 || r.s0 + dx >= c.x1 || r.s2 + dx <= c.x0;
+  const m = env.unclipped?.reach ?? 0;
+  return r.s1 + dy - m >= c.y1 || r.s3 + dy + m <= c.y0 || r.s0 + dx - m >= c.x1 || r.s2 + dx + m <= c.x0;
 }
 
 export type Op = { k: 'clip'; x: number; y: number; w: number; h: number; r: number[] | null } | { k: 'tr'; x: number; y: number } | { k: 'mat'; m: DOMMatrix };
@@ -307,7 +310,7 @@ export function applyOps(ctx: PaintEnv['ctx'], ops: Op[]) {
   for (const o of ops) {
     if (o.k === 'tr') ctx.translate(o.x, o.y);
     else if (o.k === 'mat') ctx.transform(o.m.a, o.m.b, o.m.c, o.m.d, o.m.e, o.m.f);
-    else { ctx.beginPath(); roundRectPath(ctx, o.x, o.y, o.w, o.h, o.r); ctx.clip(); }
+    else if (!env.unclipped?.ops.has(o)) { ctx.beginPath(); roundRectPath(ctx, o.x, o.y, o.w, o.h, o.r); ctx.clip(); }
   }
 }
 
@@ -320,16 +323,18 @@ export function applyOps(ctx: PaintEnv['ctx'], ops: Op[]) {
 
 type R = { x0: number; y0: number; x1: number; y1: number };
 const INF: R = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity };
-const visCache = new Map<Box, R | null>();
+let visCache = new Map<Box, R | null>();
 const inkCache = new Map<Box, R>();
 
 /** The viewport region visible in the coordinates reached after `ops` (null when a transform makes it unknown). */
 function visibleThrough(ops: Op[]): R | null {
   let x0 = 0, y0 = 0, x1 = env.pw, y1 = env.ph;
   if (env.clip) { x0 = Math.max(x0, env.clip.x0); y0 = Math.max(y0, env.clip.y0); x1 = Math.min(x1, env.clip.x1); y1 = Math.min(y1, env.clip.y1); }
+  const u = env.unclipped, m = u?.reach ?? 0;
+  x0 -= m; y0 -= m; x1 += m; y1 += m;
   for (const o of ops) {
     if (o.k === 'tr') { x0 -= o.x; x1 -= o.x; y0 -= o.y; y1 -= o.y; }
-    else if (o.k === 'clip') { x0 = Math.max(x0, o.x); y0 = Math.max(y0, o.y); x1 = Math.min(x1, o.x + o.w); y1 = Math.min(y1, o.y + o.h); }
+    else if (o.k === 'clip') { const e = u?.ops.has(o) ? m : 0; x0 = Math.max(x0, o.x - e); y0 = Math.max(y0, o.y - e); x1 = Math.min(x1, o.x + o.w + e); y1 = Math.min(y1, o.y + o.h + e); }
     else return null;
   }
   return { x0, y0, x1, y1 };
@@ -442,7 +447,7 @@ function layerRect(r: Box, clamp = true, out = 0): [number, number, number, numb
     const o = ops[i];
     if (o.k === 'tr') { for (const p of pts) { p[0] += o.x; p[1] += o.y; } clip = { x0: clip.x0 + o.x, y0: clip.y0 + o.y, x1: clip.x1 + o.x, y1: clip.y1 + o.y }; }
     else if (o.k === 'mat') { map(o.m); clip = INF; }
-    else { const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]); const b0 = { x0: Math.max(Math.min(...xs), o.x), y0: Math.max(Math.min(...ys), o.y), x1: Math.min(Math.max(...xs), o.x + o.w), y1: Math.min(Math.max(...ys), o.y + o.h) }; pts.splice(0, 4, [b0.x0, b0.y0], [b0.x1, b0.y0], [b0.x0, b0.y1], [b0.x1, b0.y1]); }
+    else { const e = env.unclipped?.ops.has(o) ? env.unclipped.reach : 0, xs = pts.map(p => p[0]), ys = pts.map(p => p[1]); const b0 = { x0: Math.max(Math.min(...xs), o.x - e), y0: Math.max(Math.min(...ys), o.y - e), x1: Math.min(Math.max(...xs), o.x + o.w + e), y1: Math.min(Math.max(...ys), o.y + o.h + e) }; pts.splice(0, 4, [b0.x0, b0.y0], [b0.x1, b0.y0], [b0.x0, b0.y1], [b0.x1, b0.y1]); }
   }
   void clip;
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
@@ -672,9 +677,12 @@ export function paintSC(r: Box) {
   let layerCanvas: OffscreenCanvas | null = null;
   if (s.backdropFilter !== 'none' && !isRoot && !splitBackdrop(r)) paintBackdrop(r);
   let lr: [number, number, number, number] | null = null, outX = 0, outY = 0;
+  // (what is around the element clips it once it is blurred)
+  const outer = env.unclipped, seen = visCache, reach = s.filter === 'none' ? 0 : filterReach(s.filter);
   if (needsLayer) {
-    lr = layerRect(r, true, s.filter === 'none' ? 0 : filterReach(s.filter));
-    if (lr && (lr[2] <= 0 || lr[3] <= 0)) { env.ctx.globalAlpha = savedAlpha; return; } // nothing of it on screen
+    if (reach) { env.unclipped = { ops: new Set(chainOf(r).filter(o => o.k === 'clip')), reach: reach + (outer?.reach ?? 0) }; visCache = new Map(); }
+    lr = layerRect(r, true, env.unclipped?.reach ?? 0);
+    if (lr && (lr[2] <= 0 || lr[3] <= 0)) { env.ctx.globalAlpha = savedAlpha; env.unclipped = outer; visCache = seen; return; } // nothing of it on screen
     // a layer canvas just big enough for the subtree: compositing copies the whole source canvas
     layerCanvas = lr ? newCanvas(env.ctx, lr[2], lr[3]) : takeLayer();
     layerCtx = layerCanvas.getContext('2d', { willReadFrequently: true })!;
@@ -730,6 +738,11 @@ export function paintSC(r: Box) {
     env.layerDepth = (env.layerDepth ?? 1) - 1;
     env.layerX = outX; env.layerY = outY;
     prevCtx.save();
+    if (reach) {
+      env.unclipped = outer; visCache = seen;
+      const ops = chainOf(r);
+      if (ops.some(o => o.k === 'clip' && !outer?.ops.has(o))) { prevCtx.setTransform(env.dpr, 0, 0, env.dpr, -outX, -outY); applyOps(prevCtx, ops); }
+    }
     prevCtx.setTransform(1, 0, 0, 1, 0, 0);
     prevCtx.globalAlpha = s.opacity;
     if (s.filter !== 'none') prevCtx.filter = scaleFilter(cssFilter(s.filter), env.dpr);
@@ -852,7 +865,7 @@ function paintBackdrop(r: Box) {
 }
 
 /** How far a filter can move or spread what it is given. */
-function filterReach(f: string): number {
+export function filterReach(f: string): number {
   let n = 0;
   for (const [, fn, a] of f.matchAll(/(blur|drop-shadow)\(((?:[^()]|\([^()]*\))*)\)/g)) for (const [, v] of a.matchAll(/(-?[\d.]+)px/g)) n += Math.abs(Number(v)) * (fn === 'blur' ? 3 : 2);
   return n;

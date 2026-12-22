@@ -8,7 +8,7 @@
 
 import { passGen, type Box } from './layout/box';
 import type { ComputedStyle } from './css/computed';
-import { transformMatrix, inkMargin } from './paint/paint';
+import { transformMatrix, inkMargin, filterReach } from './paint/paint';
 import { isTransparent } from './paint/color';
 
 interface Rec {
@@ -23,6 +23,8 @@ interface Rec {
   /** The tree pass this subtree was last compared after, and whether it holds a box placed by scrolling (sticky, or a
    * scroller's content), which can move without a pass. */
   dg: number; dyn: boolean;
+  /** How far filters spread it. */
+  grow: number;
   /** The comparison this box was last gone through in (its children's records are from then, too), and those records. */
   vg: number; kids: Rec[];
 }
@@ -137,7 +139,16 @@ export class Damager {
     return [e - r.e, f - r.f];
   }
 
+  /** How far the filters of the boxes around spread what is painted. */
+  private grow = 0;
   private visit(bx: Box, a: number, b: number, c: number, d: number, e: number, f: number, vp: boolean): boolean {
+    const g = this.grow;
+    if (bx.inner !== 'text' && bx.style.filter !== 'none') this.grow += filterReach(bx.style.filter);
+    const on = this.compare(bx, a, b, c, d, e, f, vp);
+    this.grow = g;
+    return on;
+  }
+  private compare(bx: Box, a: number, b: number, c: number, d: number, e: number, f: number, vp: boolean): boolean {
     if (bx.inner === 'text') return false;
     const s = bx.style;
     if (s.display === 'none') return false;
@@ -159,7 +170,7 @@ export class Damager {
     }
     if (pos === 'sticky') { const o = this.sticky(bx); if (o.x || o.y) { e += a * o.x + c * o.y; f += b * o.x + d * o.y; } }
     // own ink in layout coordinates
-    const m = margin(s);
+    const g = this.grow, m = margin(s) + g;
     let lx0 = bx.ax - m, ly0 = bx.ay - m, lx1 = bx.ax + bx.w + m, ly1 = bx.ay + bx.h + m;
     if (inkless(bx, s, !bx.parent?.parent, this.bgSource)) { lx0 = ly0 = Infinity; lx1 = ly1 = -Infinity; }
     if (bx.outer === 'inline' && bx.inner === 'inline' && bx.inlineFrags && bx.ifcOwner) {
@@ -173,7 +184,7 @@ export class Damager {
     }
     const lines = bx.lines;
     if (lines) {
-      const tsm = s.textShadow !== 'none' ? m : 0;
+      const tsm = s.textShadow !== 'none' ? m : g;
       for (const l of lines) {
         const t = bx.ay + l.top - 4 - tsm, btm = bx.ay + l.top + l.height + 4 + tsm;
         if (t < ly0) ly0 = t; if (btm > ly1) ly1 = btm;
@@ -184,7 +195,7 @@ export class Damager {
       }
     }
     const mk = bx.marker;
-    if (mk) { lx0 = Math.min(lx0, mk.ax - 8); ly0 = Math.min(ly0, mk.ay - 8); lx1 = Math.max(lx1, mk.ax + mk.w + 8); ly1 = Math.max(ly1, mk.ay + mk.h + 8); }
+    if (mk) { const k = 8 + g; lx0 = Math.min(lx0, mk.ax - k); ly0 = Math.min(ly0, mk.ay - k); lx1 = Math.max(lx1, mk.ax + mk.w + k); ly1 = Math.max(ly1, mk.ay + mk.h + k); }
     // mapped into the layer
     let x0: number, y0: number, x1: number, y1: number;
     if (!(lx1 >= lx0 && ly1 >= ly0)) { x0 = y0 = Infinity; x1 = y1 = -Infinity; }
@@ -210,7 +221,7 @@ export class Damager {
       this.hit(vp, x0, y0, x1, y1);
     }
     const fresh = !r;
-    if (!r) { r = { gen: 0, vp, x0, y0, x1, y1, s0: 0, s1: 0, s2: 0, s3: 0, p0: 0, p1: 0, st: s, ln: lines, img, a, b, c, d, e, f, dg: -1, dyn: true, vg: -1, kids: [] }; bx.dmg = r; }
+    if (!r) { r = { gen: 0, vp, x0, y0, x1, y1, s0: 0, s1: 0, s2: 0, s3: 0, p0: 0, p1: 0, st: s, ln: lines, img, a, b, c, d, e, f, dg: -1, dyn: true, vg: -1, grow: g, kids: [] }; bx.dmg = r; }
     r.gen = this.gen; r.vp = vp; r.x0 = x0; r.y0 = y0; r.x1 = x1; r.y1 = y1; r.st = s; r.ln = lines; r.img = img;
     // descendants: scrolled content moves by the scroll offset
     let ce = e, cf = f;
@@ -218,8 +229,8 @@ export class Damager {
     if (bx.isScroller && el && (el.scrollX_ || el.scrollY_)) { ce = e - a * el.scrollX_ - c * el.scrollY_; cf = f - b * el.scrollX_ - d * el.scrollY_; }
     // a subtree no pass changed since it was last compared, seen through the same transform: nothing in it moved
     const same = !fresh && !changed && this.reuse && r.dg >= bx.chg && !r.dyn && bx.dmgForced !== this.gen &&
-      r.a === a && r.b === b && r.c === c && r.d === d && r.e === ce && r.f === cf;
-    r.a = a; r.b = b; r.c = c; r.d = d; r.e = ce; r.f = cf;
+      r.a === a && r.b === b && r.c === c && r.d === d && r.e === ce && r.f === cf && r.grow === g;
+    r.a = a; r.b = b; r.c = c; r.d = d; r.e = ce; r.f = cf; r.grow = g;
     // (an unchanged subtree's records stand)
     if (same) return true;
     let s0 = x0, s1 = y0, s2 = x1, s3 = y1;

@@ -7,7 +7,7 @@ import { test, expect, FEATURES } from './fixtures';
 const shot = async (page: Page) => PNG.sync.read(await page.screenshot());
 const cut = (p: PNG, x: number, y: number, width: number, height: number) => { const o = new PNG({ width, height }); PNG.bitblt(p, o, x, y, width, height, 0, 0); return o; };
 
-for (const name of ['Backdrop filter', 'Backdrop filter in a filtered group', 'Faded parts of filtered cards', 'Canvas elements, and ones a library makes', 'Overflow: hidden with radius']) {
+for (const name of ['Backdrop filter', 'Backdrop filter in a filtered group', 'Faded parts of filtered cards', 'Canvas elements, and ones a library makes', 'Overflow: hidden with radius', 'Blurred blobs in clipped boxes']) {
   test(name, async ({ browser, browserName }) => {
     test.skip(browserName === 'webkit' && name === 'Backdrop filter', 'headless WebKit itself leaves the backdrop filter out at some scroll positions');
     const pages: Page[] = [];
@@ -30,3 +30,22 @@ for (const name of ['Backdrop filter', 'Backdrop filter in a filtered group', 'F
     }
   });
 }
+test('what is blurred is redrawn as far as it spreads', async ({ browser }) => {
+  const shots: PNG[] = [];
+  for (const r of ['dom', 'canvas']) {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+    await page.goto(`${FEATURES}/features/?renderer=${r}`);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(2000);
+    const box = await page.evaluate(() => { const c = document.querySelector('[data-case="Blurred blobs in clipped boxes"]')!; scrollTo(0, c.getBoundingClientRect().y + scrollY - 100); const q = c.getBoundingClientRect(); return { x: q.x, y: q.y, width: q.width, height: q.height }; });
+    await page.waitForTimeout(500);
+    for (const f of [
+      () => { document.querySelector<HTMLElement>('.bb i:nth-child(1)')!.style.left = '60px'; },
+      () => { document.querySelector<HTMLElement>('.bb b')!.style.background = '#c3f'; },
+      () => { document.querySelector<HTMLElement>('.bb i:nth-child(2)')!.style.filter = 'blur(4px)'; },
+      () => { document.querySelector<HTMLElement>('.bb b')!.style.top = '20px'; },
+    ]) { await page.evaluate(f); await page.waitForTimeout(250); }
+    shots.push(cut(await shot(page), Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height)));
+    await page.close();
+  }
+  expect(100 * pixelmatch(shots[0].data, shots[1].data, undefined as never, shots[0].width, shots[0].height, { threshold: 0.1 }) / (shots[0].width * shots[0].height)).toBeLessThan(0.3);
+});
