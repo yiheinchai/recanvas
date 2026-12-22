@@ -209,7 +209,17 @@ function columnsOf(box: Box, items: Box[], avail: number | null, gapPx: number, 
 
 function gap(v: unknown, basis: number) { return v === 'normal' ? 0 : rl(v as Parameters<typeof rl>[0], basis); }
 
-function sizeTracks(tracks: TrackSize[], avail: number | null, gapPx: number, items: GItem[], axis: 'col' | 'row', contrib: (it: GItem, kind: 'min' | 'max') => number, stretchAuto: boolean): number[] {
+/** What an item asks of the tracks it is in: its min-content or max-content size, or the least it can do with ('auto'). */
+type Contribution = 'min' | 'max' | 'auto';
+/** A width with nothing in it: for an item whose min-width is set, or that scrolls, its content does not count. */
+function leastWidth(it: GItem, flexible: boolean): number {
+  const b = it.box, s = b.style, m = b.ml + b.mr;
+  const own = typeof s.width === 'number' || (typeof s.width === 'object' && s.width !== null && 'px' in s.width && s.width.pct === 0) || s.width === 'min-content' || s.width === 'max-content';
+  if (own || (s.minWidth === 'auto' && (s.overflowX === 'visible' || s.overflowX === 'clip') && !(flexible && it.colSpan > 1))) return minContent(b) + m;
+  return Math.min(minContent(b), Math.max(bpW(b), s.minWidth === 'auto' ? 0 : resolveWidth(b, s.minWidth, 0) ?? 0)) + m;
+}
+
+function sizeTracks(tracks: TrackSize[], avail: number | null, gapPx: number, items: GItem[], axis: 'col' | 'row', contrib: (it: GItem, kind: Contribution) => number, stretchAuto: boolean): number[] {
   const n = tracks.length;
   const base = new Array(n).fill(0);
   const limit = new Array(n).fill(Infinity);
@@ -231,7 +241,7 @@ function sizeTracks(tracks: TrackSize[], avail: number | null, gapPx: number, it
     const i = pos(it); if (i >= n) continue;
     const t = tracks[i]; const mn = minOf(t); const mx = maxOf(t);
     if (t.k === 'fr' && mn.k !== 'auto' && mn.k !== 'min-content' && mn.k !== 'max-content') continue;
-    if (mn.k === 'auto' || mn.k === 'min-content') base[i] = Math.max(base[i], contrib(it, 'min'));
+    if (mn.k === 'auto' || mn.k === 'min-content') base[i] = Math.max(base[i], contrib(it, mn.k === 'auto' ? 'auto' : 'min'));
     else if (mn.k === 'max-content') base[i] = Math.max(base[i], contrib(it, 'max'));
     if (mx.k === 'auto' || mx.k === 'max-content') limit[i] = Math.max(limit[i], contrib(it, 'max'));
     else if (mx.k === 'min-content') limit[i] = Math.max(limit[i], contrib(it, 'min'));
@@ -248,7 +258,7 @@ function sizeTracks(tracks: TrackSize[], avail: number | null, gapPx: number, it
     const max = contrib(it, 'max') - gapPx * (s1 - s0 - 1), grow = idx.filter(i => limit[i] !== Infinity);
     if (grow.length && !fr.length) { let has = 0; for (let i = s0; i < s1; i++) has += Math.max(limit[i], base[i]); if (max > has) for (const i of grow) limit[i] = Math.max(limit[i], base[i]) + (max - has) / grow.length; }
     const have = [...Array(s1 - s0)].reduce((a, _, k) => a + base[s0 + k], 0) + gapPx * (s1 - s0 - 1);
-    const need = contrib(it, 'min') - have;
+    const need = contrib(it, idx.some(i => minOf(tracks[i]).k === 'auto') ? 'auto' : 'min') - have;
     if (need > 0) for (const i of idx) base[i] += need / idx.length;
   }
   for (let i = 0; i < n; i++) { if (limit[i] < 0) limit[i] = base[i]; if (limit[i] < base[i]) limit[i] = base[i]; }
@@ -313,7 +323,7 @@ export function gridIntrinsic(box: Box): { min: number; max: number } {
   const contribMin = (it: GItem) => minContent(it.box) + it.box.ml + it.box.mr;
   const contribMax = (it: GItem) => maxContent(it.box) + it.box.ml + it.box.mr;
   const mins = sizeTracks(tracks, 0, g, pl.items, 'col', (it) => contribMin(it), false);
-  const maxs = sizeTracks(tracks, null, g, pl.items, 'col', (it, k) => k === 'min' ? contribMin(it) : contribMax(it), false);
+  const maxs = sizeTracks(tracks, null, g, pl.items, 'col', (it, k) => k === 'max' ? contribMax(it) : contribMin(it), false);
   const sumMin = mins.reduce((a, b) => a + b, 0) + g * Math.max(0, tracks.length - 1);
   const sumMax = maxs.reduce((a, b) => a + b, 0) + g * Math.max(0, tracks.length - 1);
   return { min: sumMin, max: Math.max(sumMin, sumMax) };
@@ -348,7 +358,7 @@ export function layoutGrid(box: Box, space: Space) {
   const { tracks: colTracks, pl, rowsAt: pr, areas } = columnsOf(box, inOrder(kids), cw, colGap, ctx);
   const jItems = s.justifyItems;
   const colSizes = sizeTracks(colTracks, cw, colGap, pl.items, 'col',
-    (it, k) => (k === 'min' ? minContent(it.box) : maxContent(it.box)) + it.box.ml + it.box.mr, s.justifyContent === 'normal' || s.justifyContent === 'stretch');
+    (it, k) => (k === 'auto' ? leastWidth(it, colTracks.slice(it.col, it.col + it.colSpan).some(t => t.k === 'fr')) : (k === 'min' ? minContent(it.box) : maxContent(it.box)) + it.box.ml + it.box.mr), s.justifyContent === 'normal' || s.justifyContent === 'stretch');
   const colPos: number[] = [];
   {
     const used = colSizes.reduce((a, b) => a + b, 0) + colGap * Math.max(0, colSizes.length - 1);
@@ -383,7 +393,7 @@ export function layoutGrid(box: Box, space: Space) {
   const rowSizes = sizeTracks(rowTracks, ch, rowGap, pl.items, 'row', (it, kind) => {
     const b = it.box, m = b.mt + b.mb, bs = b.style;
     // an item that may shrink (min-height set, or it scrolls) asks for no more than its minimum height
-    if (kind === 'min' && bs.height === 'auto' && (bs.minHeight !== 'auto' || (bs.overflowY !== 'visible' && bs.overflowY !== 'clip')) && it.rowSpan === 1 && rowTracks[it.row]?.k === 'fr') return Math.max(bpH(b), bs.minHeight === 'auto' ? 0 : resolveHeight(b, bs.minHeight, null) ?? 0) + m;
+    if (kind === 'auto' && bs.height === 'auto' && (bs.minHeight !== 'auto' || (bs.overflowY !== 'visible' && bs.overflowY !== 'clip'))) return Math.max(bpH(b), bs.minHeight === 'auto' ? 0 : resolveHeight(b, bs.minHeight, null) ?? 0) + m;
     return b.h + m;
   }, s.alignContent === 'normal' || s.alignContent === 'stretch');
   const rowPos: number[] = [];
