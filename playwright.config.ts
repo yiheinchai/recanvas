@@ -1,8 +1,11 @@
 // The same tests against react-dom and against recanvas, in Chromium and WebKit. `npm run test:browser` builds what they need.
+import path from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 import type { Fixtures } from './test/browser/fixtures';
 
-const browsers = { chromium: devices['Desktop Chrome'], webkit: devices['Desktop Safari'] };
+// (see test/fonts.conf)
+const env = process.platform === 'linux' ? { ...process.env as Record<string, string>, FONTCONFIG_FILE: path.join(import.meta.dirname, 'test/fonts.conf') } : undefined;
+const browsers = { chromium: { ...devices['Desktop Chrome'], launchOptions: { env } }, webkit: devices['Desktop Safari'] };
 
 export default defineConfig<Fixtures>({
   testDir: 'test/browser',
