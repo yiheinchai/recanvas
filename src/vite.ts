@@ -9,6 +9,9 @@ export interface RecanvasPluginOptions extends Pick<RecanvasOptions, 'urlParam' 
   renderer?: 'auto' | 'canvas' | 'dom';
   /** As in `configure`; a string is the URL of the worker script. */
   worker?: boolean | string;
+  /** Put react-dom into the app's own bundle, as it is without recanvas, instead of a chunk loaded on demand (default
+   * false). DOM mode then starts exactly as it would without recanvas; canvas mode downloads react-dom too. */
+  bundleReactDom?: boolean;
   /** Have the built page fetch the renderer it is going to use along with its own script (default true). */
   preload?: boolean;
 }
@@ -17,7 +20,7 @@ const ID = 'virtual:recanvas/react-dom-client';
 const ENGINE = /[\\/]engine\.production\.js$|[\\/]recanvas[\\/]dist[\\/]engine\.js$/;
 
 export default function recanvas(options: RecanvasPluginOptions = {}): Plugin {
-  const { preload = true, ...settings } = options;
+  const { preload = true, bundleReactDom = false, ...settings } = options;
   let building = false;
   let base = '/';
   return {
@@ -33,8 +36,9 @@ export default function recanvas(options: RecanvasPluginOptions = {}): Plugin {
     },
     load(id) {
       if (id !== `\0${ID}`) return null;
-      return `import { configure } from 'recanvas/client';
-configure(${JSON.stringify(settings)});
+      const s = JSON.stringify(settings);
+      return `${bundleReactDom ? `import { createRoot, hydrateRoot } from 'react-dom/client';\n` : ''}import { configure } from 'recanvas/client';
+configure(${bundleReactDom ? `{ ...${s}, reactDom: { createRoot, hydrateRoot } }` : s});
 export * from 'recanvas/client';
 export { default } from 'recanvas/client';`;
     },
@@ -47,16 +51,16 @@ export { default } from 'recanvas/client';`;
     transformIndexHtml: {
       order: 'post',
       handler(_html, ctx) {
-        if (!building || !preload || !ctx.bundle || (settings.renderer === 'dom' && !settings.urlParam && !settings.storageKey)) return;
-        const engine = Object.values(ctx.bundle).find(f => f.type === 'chunk' && !f.isEntry && f.moduleIds.some(m => ENGINE.test(m)));
-        if (!engine) return;
-        // (a relative base is relative to the page)
-        const href = `${base === './' || base === '' ? '../'.repeat(ctx.path.replace(/^\//, '').split('/').length - 1) || './' : base}${engine.fileName}`;
-        if (!settings.urlParam && !settings.storageKey) return [{ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: true, href }, injectTo: 'head' }];
-        // which one is known only when the page runs
         const { urlParam: u, storageKey: k, renderer = 'auto' } = settings;
-        const code = `try{var r=${u ? `new URLSearchParams(location.search).get(${JSON.stringify(u)})` : 'null'}${k ? `||localStorage.getItem(${JSON.stringify(k)})` : ''}||${JSON.stringify(renderer)};if(r!=='dom'){var l=document.createElement('link');l.rel='modulepreload';l.crossOrigin='';l.href=${JSON.stringify(href)};document.head.appendChild(l)}}catch(e){}`;
-        return [{ tag: 'script', children: code, injectTo: 'head' }];
+        const engine = building && preload && ctx.bundle ? Object.values(ctx.bundle).find(f => f.type === 'chunk' && !f.isEntry && f.moduleIds.some(m => ENGINE.test(m))) : null;
+        // (a relative base is relative to the page)
+        const href = engine ? `${base === './' || base === '' ? '../'.repeat(ctx.path.replace(/^\//, '').split('/').length - 1) || './' : base}${engine.fileName}` : null;
+        if (!u && !k && renderer !== 'dom') return href ? [{ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: true, href }, injectTo: 'head' }] : undefined;
+        // which one is known only when the page runs. In DOM mode the runtime is told to leave the browser's own objects alone.
+        const load = href ? `else{var l=document.createElement('link');l.rel='modulepreload';l.crossOrigin='';l.href=${JSON.stringify(href)};document.head.appendChild(l)}` : '';
+        const pick = (e: string) => `(${e}).find(function(v){return v==='dom'||v==='canvas'||v==='auto'})`;
+        const code = `try{var r=${pick(`[${[u ? `new URLSearchParams(location.search).get(${JSON.stringify(u)})` : '', k ? `localStorage.getItem(${JSON.stringify(k)})` : '', JSON.stringify(renderer)].filter(Boolean).join(',')}]`)};if(r==='dom')window.__recanvasDom=true;${load}}catch(e){}`;
+        return [{ tag: 'script', children: `(function(){${code}})()`, injectTo: 'head' }];
       },
     },
   };

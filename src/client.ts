@@ -6,7 +6,7 @@
 import type { ReactNode } from 'react';
 import type { Root, RootOptions, HydrationOptions, Container } from 'react-dom/client';
 import { version as reactVersion } from 'react';
-import { chooseRenderer, fellBack } from './runtime/config';
+import { chooseRenderer, fellBack, options as settings } from './runtime/config';
 import { holdListeners, releaseListeners } from './runtime/listeners';
 import { restoreAccessors } from './runtime/nodes';
 import type { Engine as EngineModule } from './engine-entry';
@@ -27,7 +27,7 @@ const loadDom = () => (domClient ??= import('react-dom/client').then(m => {
 
 /** Load the renderer this page will use ahead of `createRoot` (optional). */
 export function preload(): void {
-  void (chooseRenderer() === 'canvas' ? loadEngine() : loadDom());
+  if (chooseRenderer() === 'canvas') void loadEngine(); else if (!settings.reactDom) void loadDom();
 }
 
 function deferred(make: () => Promise<Root>): Root {
@@ -38,10 +38,10 @@ function deferred(make: () => Promise<Root>): Root {
   return { render: (children: ReactNode) => run(r => r.render(children)), unmount: () => run(r => r.unmount()) };
 }
 
+const release = () => { releaseListeners(); restoreAccessors(); };
 const dom = (container: Container, make: (m: typeof import('react-dom/client')) => Root) => {
   void container;
-  releaseListeners();
-  restoreAccessors();
+  release();
   return loadDom().then(make);
 };
 
@@ -49,7 +49,11 @@ const dom = (container: Container, make: (m: typeof import('react-dom/client')) 
 export function createRoot(container: Element | DocumentFragment, options?: RootOptions): Root {
   if (!container || (container.nodeType !== 1 && container.nodeType !== 9 && container.nodeType !== 11)) throw new Error('createRoot(...): Target container is not a DOM element.');
   const viaDom = () => dom(container, m => m.createRoot(container, options));
-  if (chooseRenderer() === 'dom') return deferred(viaDom);
+  if (chooseRenderer() === 'dom') {
+    if (!settings.reactDom) return deferred(viaDom);
+    release();
+    return settings.reactDom.createRoot(container, options);
+  }
   return deferred(async () => {
     let m: EngineModule;
     try { m = await loadEngine(); } catch (e) { fellBack(`the canvas renderer did not start: ${(e as Error)?.message ?? e}`); return viaDom(); }
@@ -68,6 +72,7 @@ export function hydrateRoot(container: Element | Document, children: ReactNode, 
     root.render(children);
     return root;
   }
+  if (settings.reactDom) { release(); return settings.reactDom.hydrateRoot(container, children, options); }
   return deferred(() => dom(container as Element, m => m.hydrateRoot(container, children, options)));
 }
 

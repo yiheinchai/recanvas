@@ -5,6 +5,9 @@ export interface RecanvasPluginOptions extends Pick<RecanvasOptions, 'urlParam' 
     renderer?: 'auto' | 'canvas' | 'dom';
     /** As in `configure`; a string is the URL of the worker script. */
     worker?: boolean | string;
+    /** Put react-dom into the app's own bundle, as it is without recanvas, instead of a chunk loaded on demand (default
+     * false). DOM mode then starts exactly as it would without recanvas; canvas mode downloads react-dom too. */
+    bundleReactDom?: boolean;
     /** Have the built page fetch the renderer it is going to use along with its own script (default true). */
     preload?: boolean;
 }

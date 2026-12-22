@@ -2,11 +2,13 @@
 // (`Object.getOwnPropertyDescriptor(Node.prototype, 'parentNode').get`), usually while they load, and call them on the
 // nodes they are given. In canvas mode those are drawn nodes, which the browser's accessors do not know: they answer for themselves.
 
+import { domOnly } from './config';
+
 /** Set by the engine: is this a drawn node? */
 export const drawn: { is: ((n: unknown) => boolean) | null } = { is: null };
 
 const undo: (() => void)[] = [];
-if (typeof Node === 'function' && typeof Element === 'function') {
+if (!domOnly && typeof Node === 'function' && typeof Element === 'function') {
   type Any = Record<string, unknown>;
   for (const P of [EventTarget.prototype, Node.prototype, Element.prototype, HTMLElement.prototype]) for (const k of Object.getOwnPropertyNames(P)) {
     const d = Object.getOwnPropertyDescriptor(P, k);

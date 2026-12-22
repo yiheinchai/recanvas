@@ -1,5 +1,5 @@
 import { version as reactVersion } from "react";
-import { chooseRenderer, fellBack } from "./runtime.js";
+import { chooseRenderer, fellBack, options as settings } from "./runtime.js";
 import { holdListeners, releaseListeners } from "./runtime.js";
 import { restoreAccessors } from "./runtime.js";
 import { configure, supportsCanvas, currentRenderer } from "./runtime.js";
@@ -13,7 +13,8 @@ var loadDom = () => domClient ??= import("react-dom/client").then((m) => {
   return c;
 });
 function preload() {
-  void (chooseRenderer() === "canvas" ? loadEngine() : loadDom());
+  if (chooseRenderer() === "canvas") void loadEngine();
+  else if (!settings.reactDom) void loadDom();
 }
 function deferred(make) {
   let root = null;
@@ -33,16 +34,23 @@ function deferred(make) {
   });
   return { render: (children) => run((r) => r.render(children)), unmount: () => run((r) => r.unmount()) };
 }
-var dom = (container, make) => {
-  void container;
+var release = () => {
   releaseListeners();
   restoreAccessors();
+};
+var dom = (container, make) => {
+  void container;
+  release();
   return loadDom().then(make);
 };
 function createRoot(container, options) {
   if (!container || container.nodeType !== 1 && container.nodeType !== 9 && container.nodeType !== 11) throw new Error("createRoot(...): Target container is not a DOM element.");
   const viaDom = () => dom(container, (m) => m.createRoot(container, options));
-  if (chooseRenderer() === "dom") return deferred(viaDom);
+  if (chooseRenderer() === "dom") {
+    if (!settings.reactDom) return deferred(viaDom);
+    release();
+    return settings.reactDom.createRoot(container, options);
+  }
   return deferred(async () => {
     let m;
     try {
@@ -69,6 +77,10 @@ function hydrateRoot(container, children, options) {
     const root = createRoot(container, options);
     root.render(children);
     return root;
+  }
+  if (settings.reactDom) {
+    release();
+    return settings.reactDom.hydrateRoot(container, children, options);
   }
   return deferred(() => dom(container, (m) => m.hydrateRoot(container, children, options)));
 }

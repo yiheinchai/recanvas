@@ -68,6 +68,10 @@ createRoot(root).render(<App />);
 The choice is made once, when the first root is created. The two renderers are separate chunks loaded on demand, so a page
 only downloads the one it uses. In a Vite build the plugin has the page preload the right one.
 
+**Canvas as an option in an existing app.** With `recanvas({ renderer: 'dom', urlParam: 'renderer', storageKey: 'renderer',
+bundleReactDom: true })` react-dom stays in the app's own bundle and is used at once, so pages in DOM mode start as they did
+before; the engine is only fetched by pages that ask for canvas.
+
 recanvas **falls back to the DOM by itself**, with a console warning or your `onFallback`, when:
 
 - the browser lacks `OffscreenCanvas` with a 2D context, `letterSpacing`, `roundRect`, font metrics or shadow DOM;
@@ -101,9 +105,11 @@ main thread.
 | `fontTimeout` | `300` | How long the first paint waits for web fonts, in ms. |
 | `accessibility` | `true` | Keep [a copy for assistive technology](#accessibility). |
 | `testHooks` | `false` | Exposes `window.__recanvas` for the [Playwright helpers](#testing-your-app) and the performance harness. |
+| `reactDom` | – | The app's own `react-dom/client`: DOM mode uses it at once instead of loading it on demand. (`bundleReactDom: true` in the Vite plugin.) |
 | `onFallback` | warns | Called with the reason when the DOM is used although canvas was asked for. |
 
-`recanvas/vite` takes the same options except `onFallback`, with plain values only, and `preload: false` to leave out the preload.
+`recanvas/vite` takes the same options except `onFallback` and `reactDom`, with plain values only, and `preload: false` to leave out the preload. When its options
+or the page's URL or storage say `'dom'`, that is settled before any of the page's modules run.
 
 **Fonts from another origin** need CORS, because the worker draws with them: `<link rel="stylesheet" crossorigin …>` for the
 style sheet. Without it the page draws on the main thread, or in the fallback font if the files cannot be read at all.

@@ -312,14 +312,17 @@ export function wrapPage(page: Page): Page {
   return p;
 }
 
-const installed = new WeakSet<Page>();
+const installed = new WeakSet<Page>(), contexts = new WeakSet<BrowserContext>();
 /** Prepare a page for a site drawn by recanvas and return it with locators that work there. Call it before `goto`. */
 export async function canvasPage(page: Page, browserName: string): Promise<Page> {
+  if (proxies.has(page)) return page;
   if (!installed.has(page)) { installed.add(page); await page.addInitScript(initScript(browserName)); }
   return wrapPage(page);
 }
 /** Pages opened later in this context (a second tab) are prepared too. */
 export function canvasContext(context: BrowserContext, browserName: string): BrowserContext {
+  if (contexts.has(context)) return context;
+  contexts.add(context);
   const newPage = context.newPage.bind(context);
   context.newPage = async () => canvasPage(await newPage(), browserName);
   return context;

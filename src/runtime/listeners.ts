@@ -8,6 +8,7 @@
 // Libraries often add such listeners while they load, before it is known which renderer the page uses. Until then
 // every listener is given to the browser as usual and noted; when canvas mode starts, the noted ones move over.
 
+import { domOnly } from './config';
 import { drawn } from './nodes';
 
 /** Events the engine dispatches itself. */
@@ -77,7 +78,7 @@ function patchedRemove(this: EventTarget, type: string, fn: EventListenerOrEvent
   remove.call(t, type, fn, opts);
 }
 
-if (has) {
+if (has && !domOnly) {
   const P = EventTarget.prototype;
   add = P.addEventListener; remove = P.removeEventListener;
   P.addEventListener = patchedAdd as Add;

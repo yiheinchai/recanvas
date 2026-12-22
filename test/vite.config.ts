@@ -13,6 +13,6 @@ const reactFrom = (dir?: string): Plugin | null => (dir ? { name: 'react-from', 
 export default defineConfig({
   root,
   base: './',
-  plugins: [react(), recanvas({ urlParam: 'renderer', testHooks: true }), reactFrom(other)],
+  plugins: [react(), recanvas({ urlParam: 'renderer', testHooks: true, bundleReactDom: true }), reactFrom(other)],
   build: { outDir, emptyOutDir: true, chunkSizeWarningLimit: 1500, rollupOptions: { input: { features: path.join(root, 'features/index.html'), api: path.join(root, 'api/index.html'), device: path.join(root, 'device/index.html'), embeds: path.join(root, 'embeds/index.html'), perf: path.join(root, 'perf/index.html') } } },
 });

@@ -1,5 +1,6 @@
 import * as React from "react";
 var options = {};
+var domOnly = typeof globalThis === "object" && globalThis.__recanvasDom === true;
 var decided = null;
 function configure(o) {
   if (decided) {
@@ -48,7 +49,7 @@ function chooseRenderer() {
   } catch {
   }
   if (!want) want = known(typeof options.renderer === "function" ? options.renderer() : options.renderer) ?? "auto";
-  if (want === "dom") return decided = "dom";
+  if (want === "dom" || domOnly) return decided = "dom";
   const lacks = missingFeature() ?? (rightToLeft() ? "support for right-to-left pages" : null);
   if (lacks) fellBack(`missing ${lacks}`);
   return decided = lacks ? "dom" : "canvas";
@@ -64,7 +65,7 @@ function currentRenderer() {
 
 var drawn = { is: null };
 var undo = [];
-if (typeof Node === "function" && typeof Element === "function") {
+if (!domOnly && typeof Node === "function" && typeof Element === "function") {
   for (const P of [EventTarget.prototype, Node.prototype, Element.prototype, HTMLElement.prototype]) for (const k of Object.getOwnPropertyNames(P)) {
     const d = Object.getOwnPropertyDescriptor(P, k);
     if (!d?.configurable || k === "constructor" || k === "addEventListener" || k === "removeEventListener" || !d.get && typeof d.value !== "function") continue;
@@ -212,7 +213,7 @@ function patchedRemove(type, fn, opts) {
   }
   remove.call(t, type, fn, opts);
 }
-if (has) {
+if (has && !domOnly) {
   const P = EventTarget.prototype;
   add = P.addEventListener;
   remove = P.removeEventListener;
@@ -243,6 +244,7 @@ export {
   chooseRenderer,
   configure,
   currentRenderer,
+  domOnly,
   drawn,
   fellBack,
   holdListeners,

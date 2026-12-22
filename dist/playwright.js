@@ -360,7 +360,9 @@ function wrapPage(page) {
   return p;
 }
 var installed = /* @__PURE__ */ new WeakSet();
+var contexts = /* @__PURE__ */ new WeakSet();
 async function canvasPage(page, browserName) {
+  if (proxies.has(page)) return page;
   if (!installed.has(page)) {
     installed.add(page);
     await page.addInitScript(initScript(browserName));
@@ -368,6 +370,8 @@ async function canvasPage(page, browserName) {
   return wrapPage(page);
 }
 function canvasContext(context, browserName) {
+  if (contexts.has(context)) return context;
+  contexts.add(context);
   const newPage = context.newPage.bind(context);
   context.newPage = async () => canvasPage(await newPage(), browserName);
   return context;

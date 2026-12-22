@@ -53,3 +53,33 @@ test('canvas is what a page gets when nothing is chosen', async ({ browser }) =>
   await expect.poll(() => page.evaluate(() => !!(window as { __recanvas?: unknown }).__recanvas)).toBe(true);
   await page.close();
 });
+test('a page in DOM mode is left as the browser made it', async ({ browser }) => {
+  for (const url of [`${EXAMPLES}/plain-css/?renderer=dom`, `${FEATURES}/api/?renderer=dom`]) {
+    const page = await browser.newPage();
+    await page.addInitScript(() => {
+      const w = window as unknown as { changed: string[] };
+      w.changed = [];
+      for (const [name, P, k] of [['EventTarget', EventTarget.prototype, 'addEventListener'], ['Node', Node.prototype, 'contains']] as const) {
+        const own = (P as unknown as Record<string, unknown>)[k];
+        Object.defineProperty(P, k, { get: () => own, set: () => { w.changed.push(name); }, configurable: true });
+      }
+      const define = Object.defineProperty;
+      Object.defineProperty = ((o: object, k: PropertyKey, d: PropertyDescriptor) => { if (o === Node.prototype || o === EventTarget.prototype) w.changed.push(String(k)); return define(o, k, d); }) as typeof define;
+    });
+    await page.goto(url);
+    await expect(page.locator('h1').first()).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { changed: string[] }).changed)).toEqual([]);
+    await page.close();
+  }
+});
+test('react-dom can stay in the app\'s bundle', async ({ browser }) => {
+  const page = await browser.newPage();
+  const scripts: string[] = [];
+  page.on('request', r => { if (r.resourceType() === 'script') scripts.push(new URL(r.url()).pathname.split('/').pop()!); });
+  const html = await (await page.goto(`${FEATURES}/api/?renderer=dom`))!.text();
+  await expect(page.locator('h1').first()).toBeVisible();
+  expect(scripts.filter(s => !html.includes(s))).toEqual([]);
+  expect(html.match(/engine\.production[^/]*\.js/g)).toHaveLength(1); // (in the script that preloads it, not as a tag)
+  expect(scripts.filter(s => s.startsWith('engine'))).toEqual([]);
+  await page.close();
+});

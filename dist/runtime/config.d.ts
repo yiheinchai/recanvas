@@ -17,10 +17,16 @@ export interface RecanvasOptions {
     accessibility?: boolean;
     /** Expose `window.__recanvas`, which the Playwright helpers and the performance harness use. Off by default. */
     testHooks?: boolean;
+    /** The app's own `react-dom/client`. DOM mode then uses it at once instead of loading it on demand, so it starts exactly
+     * as an app without recanvas does; canvas mode has it in the bundle as well. */
+    reactDom?: Pick<typeof import('react-dom/client'), 'createRoot' | 'hydrateRoot'>;
     /** Told when the page falls back to the DOM although canvas was asked for. By default, a console warning. */
     onFallback?: (reason: string) => void;
 }
 export declare const options: RecanvasOptions;
+/** The page's own script already settled on the DOM (see the Vite plugin), before any module ran: then nothing of the
+ * browser's is touched, not even until the first root is created. */
+export declare const domOnly: boolean;
 /** Set options for the whole page. Call it before the first `createRoot`. */
 export declare function configure(o: RecanvasOptions): void;
 /** What the browser (or React) lacks for the canvas renderer, or null. */
